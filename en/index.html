@@ -1,0 +1,3397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Motion Blocks — Play With Your Body</title>
+<meta name="description" content="Play Motion Blocks with webcam + pose detection: shift sideways (small step = 1 cell, big step = edge), raise a hand to rotate, squat to hard drop." />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+<link rel="apple-touch-icon" href="./icons/icon-180.png" />
+<meta name="theme-color" content="#0b1020" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Motion Blocks" />
+<style>
+  :root{
+    --bg:#05060c;
+    --panel:rgba(17,20,32,.82);
+    --line:rgba(120,150,255,.14);
+    --txt:#e8ecff;
+    --muted:#8b93b5;
+    --cyan:#22d3ee;
+    --violet:#a855f7;
+    --pink:#f43f5e;
+    --lime:#a3e635;
+    --radius:18px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:
+      radial-gradient(1100px 700px at 15% -10%, rgba(34,211,238,.13), transparent 60%),
+      radial-gradient(900px 600px at 95% 0%, rgba(168,85,247,.14), transparent 55%),
+      radial-gradient(800px 700px at 50% 120%, rgba(244,63,94,.08), transparent 60%),
+      var(--bg);
+    color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+    gap:14px;padding:16px 20px 10px;overflow:hidden;
+  }
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+    background-image:linear-gradient(rgba(120,150,255,.035) 1px,transparent 1px),
+                     linear-gradient(90deg,rgba(120,150,255,.035) 1px,transparent 1px);
+    background-size:46px 46px;
+    mask-image:radial-gradient(circle at 50% 30%,#000 0%,transparent 78%);
+  }
+  #boot-error{
+    position:fixed;left:0;right:0;top:0;z-index:99;padding:10px 16px;background:#7f1d1d;
+    color:#fff;font-size:13px;font-family:ui-monospace,Consolas,monospace;white-space:pre-wrap;
+  }
+  /* ---------- 顶栏 ---------- */
+  .topbar{display:flex;align-items:center;gap:16px;z-index:2;min-height:44px}
+  .brand{display:flex;align-items:baseline;gap:10px}
+  .brand h1{
+    margin:0;font-size:19px;letter-spacing:.5px;font-weight:800;
+    background:linear-gradient(92deg,#7cf7ff,#a78bfa 55%,#f0abfc);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .brand small{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase}
+  .topbar .spacer{flex:1}
+  .pill{
+    display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);
+    border:1px solid var(--line);background:rgba(255,255,255,.02);
+    padding:7px 12px;border-radius:999px;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:#64748b;box-shadow:0 0 0 3px rgba(100,116,139,.15)}
+  .dot.on{background:var(--lime);box-shadow:0 0 0 3px rgba(163,230,53,.16),0 0 12px rgba(163,230,53,.7)}
+  .dot.busy{background:#fbbf24;box-shadow:0 0 0 3px rgba(251,191,36,.16);animation:pulse 1.1s infinite}
+  .dot.err{background:var(--pink);box-shadow:0 0 0 3px rgba(244,63,94,.18)}
+  @keyframes pulse{50%{opacity:.35}}
+  .btn{
+    appearance:none;cursor:pointer;font:inherit;font-size:13px;color:var(--txt);
+    background:rgba(255,255,255,.045);border:1px solid var(--line);
+    padding:8px 14px;border-radius:11px;transition:.16s transform,.16s background,.16s border-color;
+  }
+  .btn:hover{background:rgba(255,255,255,.09);border-color:rgba(140,170,255,.36)}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{
+    background:linear-gradient(100deg,rgba(34,211,238,.9),rgba(99,102,241,.9));
+    border-color:transparent;color:#04060f;font-weight:700;
+    box-shadow:0 8px 26px -10px rgba(34,211,238,.8);
+  }
+  .btn.ghost{background:transparent}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .btn:disabled:hover{background:rgba(255,255,255,.045);border-color:var(--line)}
+  /* ---------- 主体 ---------- */
+  .layout{
+    display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;
+    min-height:0;height:100%;z-index:2;
+  }
+  .panel{
+    position:relative;background:var(--panel);border:1px solid var(--line);
+    border-radius:var(--radius);backdrop-filter:blur(14px);
+    box-shadow:0 24px 60px -30px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .stage{overflow:hidden;display:flex;flex-direction:column;min-height:0}
+  .board-wrap{position:relative;flex:1 1 auto;min-height:0;margin:0 12px 12px}
+  #game{width:100%;height:100%;display:block}
+  .hud{
+    position:relative;display:flex;align-items:flex-start;gap:10px;
+    padding:12px 14px 8px;flex:0 0 auto;pointer-events:none;z-index:3;
+  }
+  .stats{display:flex;gap:8px;flex-wrap:wrap}
+  .stat{
+    background:rgba(6,8,16,.55);border:1px solid var(--line);border-radius:12px;
+    padding:7px 12px;min-width:76px;
+  }
+  .stat b{display:block;font-size:17px;font-variant-numeric:tabular-nums;line-height:1.15;letter-spacing:.4px}
+  .stat span{font-size:10px;color:var(--muted);letter-spacing:1.6px;text-transform:uppercase}
+  .stat.accent b{color:var(--cyan);text-shadow:0 0 18px rgba(34,211,238,.55)}
+  .next{
+    margin-left:auto;background:rgba(6,8,16,.55);border:1px solid var(--line);
+    border-radius:12px;padding:6px 10px 8px;display:flex;flex-direction:column;align-items:center;gap:2px;
+  }
+  .next span{font-size:9px;letter-spacing:2px;color:var(--muted)}
+  #next{width:76px;height:56px}
+  .stage-hint{
+    position:absolute;left:50%;bottom:6px;transform:translateX(-50%);
+    font-size:11px;color:var(--muted);letter-spacing:.6px;pointer-events:none;white-space:nowrap;z-index:3;
+  }
+  kbd{
+    font:inherit;font-size:10px;padding:1px 5px;border-radius:5px;
+    border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);
+  }
+  /* ---------- 摄像头 ---------- */
+  .side{display:grid;grid-template-rows:minmax(0,1.35fr) auto auto;gap:14px;min-height:0}
+  .cam-panel{overflow:hidden;min-height:0;background:#04060c}
+  #cam{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);opacity:.9;display:block}
+  #poseOverlay{position:absolute;inset:0;width:100%;height:100%}
+  .cam-status{
+    position:absolute;left:10px;top:10px;font-size:11px;padding:5px 9px;border-radius:8px;
+    background:rgba(3,5,12,.68);border:1px solid var(--line);color:#c7cdf0;max-width:calc(100% - 20px);
+  }
+  .cam-empty{
+    position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:6px;color:#6d7599;font-size:13px;letter-spacing:.5px;
+    background:
+      radial-gradient(320px 220px at 50% 45%,rgba(34,211,238,.08),transparent 70%),
+      repeating-linear-gradient(135deg,rgba(255,255,255,.012) 0 12px,transparent 12px 24px);
+  }
+  .cam-empty .ico{font-size:30px;opacity:.55;filter:grayscale(.4)}
+  .cam-empty small{color:#565e80;font-size:11px}
+  .cam-empty[hidden]{display:none}
+  .gesture-card{
+    position:absolute;left:10px;right:10px;bottom:10px;padding:8px 12px 10px;
+    background:linear-gradient(180deg,rgba(4,6,14,.35),rgba(4,6,14,.86));
+    border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(8px);
+  }
+  .g-top{display:flex;align-items:baseline;justify-content:space-between}
+  .g-label{font-size:10px;letter-spacing:1.8px;color:var(--muted);text-transform:uppercase}
+  .g-name{font-size:15px;font-weight:700;color:var(--cyan)}
+  .g-bar{height:4px;border-radius:99px;background:rgba(255,255,255,.1);margin-top:7px;overflow:hidden}
+  .g-bar i{display:block;height:100%;width:0%;border-radius:99px;
+    background:linear-gradient(90deg,var(--cyan),var(--violet));transition:width .1s linear}
+  .g-flash{
+    position:absolute;right:12px;top:44px;font-size:26px;font-weight:800;line-height:1;
+    color:#7df9ff;opacity:0;transform:scale(.6) translateY(4px);
+    transition:opacity .12s,transform .12s;pointer-events:none;
+    text-shadow:0 0 18px currentColor;z-index:4;
+  }
+  .g-flash.show{opacity:1;transform:scale(1) translateY(0)}
+  /* ---------- 控制 & 图例 ---------- */
+  .controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px}
+  .controls .btn{text-align:center;padding:9px 6px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .legend{padding:12px 14px 14px;font-size:12px;display:grid;gap:7px;align-content:start}
+  .legend h3{margin:0 0 2px;font-size:10px;letter-spacing:2px;color:var(--muted);text-transform:uppercase;font-weight:600}
+  .legend div{display:flex;align-items:center;gap:9px;color:#cdd4f3;line-height:1.35}
+  .legend em{font-style:normal;width:20px;text-align:center;font-size:14px}
+  /* ---------- 覆盖层 ---------- */
+  .overlay{
+    position:absolute;inset:0;display:grid;place-items:center;padding:24px;
+    background:radial-gradient(600px 400px at 50% 40%,rgba(10,12,24,.72),rgba(4,5,10,.94));
+    backdrop-filter:blur(6px);transition:opacity .25s;z-index:5;
+  }
+  .overlay[hidden]{display:none}
+  .card{max-width:440px;text-align:center}
+  .card h2{
+    margin:0 0 8px;font-size:clamp(22px,3.2vw,34px);line-height:1.15;letter-spacing:.5px;
+    background:linear-gradient(96deg,#93f7ff,#c4b5fd 60%,#f9a8d4);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .card p{margin:0 0 18px;color:var(--muted);font-size:13px;line-height:1.7}
+  .card .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .card .row .btn{padding:11px 22px;font-size:14px}
+  .toast{
+    position:fixed;left:50%;bottom:28px;transform:translate(-50%,14px);
+    background:rgba(8,11,22,.95);border:1px solid var(--line);color:var(--txt);
+    padding:10px 16px;border-radius:12px;font-size:12.5px;opacity:0;pointer-events:none;
+    transition:.22s;z-index:60;max-width:min(80vw,520px);
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .footer{
+    display:flex;justify-content:space-between;gap:14px;color:#5f6785;font-size:11px;
+    z-index:2;padding:2px 2px 0;
+  }
+  @media (max-width:1040px){
+    body{overflow:auto;height:auto;min-height:100%}
+    .layout{grid-template-columns:1fr;grid-template-rows:minmax(420px,58vh) auto}
+    .side{grid-template-rows:280px auto auto}
+    #cam{height:100%}
+  }
+  /* ---------- 手机竖屏 / 平板窄屏：摄像头 → 棋盘 → 控制按钮 ---------- */
+  @media (max-width:720px){
+    html,body{height:100%}
+    body{
+      padding:calc(8px + env(safe-area-inset-top)) 10px calc(8px + env(safe-area-inset-bottom));
+      gap:8px;overflow:hidden;-webkit-tap-highlight-color:transparent;
+      grid-template-columns:minmax(0,1fr);
+    }
+    .brand{display:none}
+    #visionPill{display:none}
+    .topbar{min-height:34px;gap:6px;min-width:0}
+    .topbar .btn{padding:7px 10px;font-size:12px;touch-action:manipulation}
+    .layout{display:flex;flex-direction:column;gap:8px;height:100%;width:100%;min-width:0;max-width:100%}
+    .side{display:contents}
+    .cam-panel{order:0;flex:0 0 25vh;min-height:132px;border-radius:14px;min-width:0}
+    .stage{order:1;flex:1 1 auto;min-height:0;border-radius:14px;min-width:0}
+    .controls{order:2;flex:0 0 auto;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px;border-radius:14px;min-width:0}
+    .controls .btn{padding:10px 4px;font-size:11px;touch-action:manipulation}
+    .legend{display:none}
+    .footer{display:none}
+    .hud{padding:8px 10px 4px;gap:6px}
+    .stats{gap:6px}
+    .stat{padding:4px 8px;min-width:56px}
+    .stat b{font-size:14px}
+    .stat span{font-size:9px;letter-spacing:1px}
+    #next{width:58px;height:44px}
+    .stage-hint{display:none}
+    .gesture-card{left:6px;right:6px;bottom:6px;padding:6px 9px 8px;border-radius:10px}
+    .g-name{font-size:12px}
+    .g-label{font-size:9px}
+    .g-bar{margin-top:5px}
+    .cam-status{left:6px;top:6px;font-size:10px;padding:4px 7px;max-width:calc(100% - 12px)}
+    .cam-empty{font-size:11px}
+    .cam-empty .ico{font-size:24px}
+    .cam-empty small{font-size:10px}
+    .overlay{padding:14px}
+    .card h2{font-size:21px}
+    .card p{font-size:12px;margin-bottom:12px}
+    .card .row .btn{padding:10px 16px;font-size:13px}
+    .toast{bottom:78px;font-size:12px}
+    .g-flash{top:38px;font-size:22px}
+  }
+  /* ---------- 手机横屏：LeftRight两栏（棋盘 + 摄像头/按钮） ---------- */
+  @media (max-width:1024px) and (orientation:landscape) and (max-height:560px){
+    html,body{height:100%}
+    body{padding:calc(5px + env(safe-area-inset-top)) 10px calc(5px + env(safe-area-inset-bottom));gap:5px;overflow:hidden}
+    .brand small{display:none}
+    .brand h1{font-size:15px}
+    #visionPill{display:none}
+    .topbar{min-height:30px;gap:6px}
+    .topbar .btn{padding:5px 8px;font-size:11px}
+    .layout{grid-template-columns:minmax(0,1fr) minmax(220px,34%);grid-template-rows:1fr;gap:8px;height:100%}
+    .side{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:6px}
+    .legend{display:none}
+    .footer{display:none}
+    .controls{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:6px}
+    .controls .btn{padding:7px 4px;font-size:11px}
+    .hud{padding:6px 8px}
+    .stat{padding:4px 7px;min-width:52px}
+    .stat b{font-size:13px}
+    #next{width:54px;height:42px}
+    .stage-hint{display:none}
+    .gesture-card{left:6px;right:6px;bottom:6px;padding:5px 8px 7px}
+    .g-name{font-size:11px}
+    .card h2{font-size:19px}
+    .overlay{padding:10px}
+    .toast{bottom:14px}
+  }
+  @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms !important;transition-duration:.01ms !important}}
+</style>
+</head>
+<body>
+<div id="boot-error" hidden></div>
+
+<header class="topbar">
+  <div class="brand">
+    <h1>MOTION BLOCKS</h1>
+    <small>Motion Blocks</small>
+  </div>
+  <div class="spacer"></div>
+  <div class="pill" id="visionPill"><i class="dot" id="visionDot"></i><span id="visionText">Camera off</span></div>
+  <button class="btn" id="btnCalibrate" title="Re-record stance baseline (K)">Calibrate</button>
+  <button class="btn" id="btnSound" title="Sound: effects + music (M)">Sound on</button>
+  <button class="btn" id="btnHelp" title="How to play (H)">Help</button>
+  <button class="btn" id="btnLog" title="View runtime log">Log</button>
+</header>
+
+<main class="layout">
+  <section class="panel stage">
+    <div class="hud">
+      <div class="stats">
+        <div class="stat accent"><b id="hudScore">0</b><span>Score</span></div>
+        <div class="stat"><b id="hudLines">0</b><span>Lines</span></div>
+        <div class="stat"><b id="hudLevel">1</b><span>Level</span></div>
+        <div class="stat"><b id="hudCombo">0</b><span>Combo</span></div>
+      </div>
+      <div class="next"><span>NEXT</span><canvas id="next" width="152" height="112"></canvas></div>
+    </div>
+
+    <div class="board-wrap">
+      <canvas id="game"></canvas>
+      <div class="stage-hint" id="stageHint">
+        <kbd>←</kbd><kbd>→</kbd> move · <kbd>↑</kbd> rotate · <kbd>↓</kbd> soft drop · <kbd>Space</kbd> hard drop · <kbd>P</kbd> pause
+      </div>
+    </div>
+
+    <div class="overlay" id="overlay">
+      <div class="card" id="overlayCard">
+        <h2>Play with your body</h2>
+        <p>Move your body sideways = slide to the edge; extend one arm = move 1 cell;<br>raise one arm = rotate; squat = hard drop.<br>No controller — just a camera.</p>
+        <div class="row">
+          <button class="btn primary" id="btnStart">Start camera · Play</button>
+          <button class="btn ghost" id="btnDemo">Demo (no camera)</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="panel cam-panel">
+      <video id="cam" playsinline muted autoplay></video>
+      <canvas id="poseOverlay"></canvas>
+      <div class="cam-empty" id="camEmpty">
+        <span class="ico">📷</span>
+        <span>Camera off</span>
+        <small>Tap “Start camera · Play” and allow camera access</small>
+      </div>
+      <div class="cam-status" id="camStatus">Camera off</div>
+      <div class="g-flash" id="gFlash"></div>
+      <div class="gesture-card">
+        <div class="g-top">
+          <span class="g-label">Current action</span>
+          <span class="g-name" id="gName">Idle</span>
+        </div>
+        <div class="g-bar"><i id="gBar"></i></div>
+      </div>
+    </div>
+
+    <div class="panel controls">
+      <button class="btn" id="btnPause">Pause / Resume</button>
+      <button class="btn" id="btnRestart">Restart</button>
+      <button class="btn" id="btnDemo2">Demo</button>
+      <button class="btn" id="btnRepeat" title="Keep moving while leaning (off by default — one cell at a time is more precise)">Repeat off</button>
+      <button class="btn" id="btnSens" title="Motion sensitivity: low / medium / high">Sensitivity high</button>
+      <button class="btn" id="btnFull">Fullscreen</button>
+    </div>
+
+    <div class="panel legend">
+      <h3>Controls</h3>
+      <div><em>🚶</em><span><b>Move body sideways</b> → piece slides <b>to the edge</b></span></div>
+      <div><em>👈</em><span><b>Extend left arm sideways</b> → piece moves <b>left 1 cell</b></span></div>
+      <div><em>👉</em><span><b>Extend right arm sideways</b> → piece moves <b>right 1 cell</b></span></div>
+      <div><em>🔄</em><span><b>Raise one arm</b>: left = counter-clockwise, right = clockwise</span></div>
+      <div><em>🧎</em><span><b>Squat</b> (shoulders drop) → piece <b>hard drops</b></span></div>
+      <div><em>⌨️</em><span>Arrow keys / WASD always work as fallback</span></div>
+    </div>
+  </aside>
+</main>
+
+<footer class="footer">
+  <span>Everything runs locally in your browser — camera data is never uploaded.</span>
+  <span>MediaPipe Pose · Canvas 2D · zero-build single-file prototype</span>
+</footer>
+
+<div class="toast" id="toast"></div>
+<pre id="debug" style="display:none"></pre>
+
+<script type="module">
+/* =========================================================================
+ * 0. 错误可视化（便于现场排查 / 无头截图验证）
+ * ========================================================================= */
+/* ---------- 0.0 页面内Log环（Right上角「Log」按钮可查看 / 下载） ---------- */
+const LOGS = [];
+function pushLog(level, args) {
+  try {
+    const text = args.map((a) => {
+      if (typeof a === 'string') return a;
+      if (a && a.stack) return a.stack;
+      if (a && a.message) return a.message;
+      try { return JSON.stringify(a); } catch { return String(a); }
+    }).join(' ');
+    LOGS.push(`${new Date().toLocaleTimeString('zh-CN', { hour12: false })} [${level}] ${text}`);
+    if (LOGS.length > 600) LOGS.shift();
+  } catch { /* ignore */ }
+}
+for (const k of ['log', 'warn', 'error']) {
+  const orig = console[k].bind(console);
+  console[k] = (...args) => { pushLog(k, args); orig(...args); };
+}
+
+const bootError = document.getElementById('boot-error');
+function reportError(msg) {
+  bootError.hidden = false;
+  bootError.textContent = 'Runtime error: ' + msg;
+  console.error(msg);
+}
+addEventListener('error', (e) => reportError(e.message || String(e.error)));
+addEventListener('unhandledrejection', (e) => reportError(e.reason?.message || String(e.reason)));
+
+/* =========================================================================
+ * 1. 通用工具
+ * ========================================================================= */
+const $ = (sel, root = document) => root.querySelector(sel);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/** 把角度差归一到 -180..180 */
+const wrapDeg = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
+const rand = (a, b) => a + Math.random() * (b - a);
+const nowMs = () => performance.now();
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = (Math.random() * (i + 1)) | 0;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  if (amt >= 0) {
+    r += (255 - r) * amt; g += (255 - g) * amt; b += (255 - b) * amt;
+  } else {
+    r *= 1 + amt; g *= 1 + amt; b *= 1 + amt;
+  }
+  return `rgb(${r | 0},${g | 0},${b | 0})`;
+}
+function angleAt(a, b, c) {
+  const abx = a.x - b.x, aby = a.y - b.y, cbx = c.x - b.x, cby = c.y - b.y;
+  const d = (abx * cbx + aby * cby) / (Math.hypot(abx, aby) * Math.hypot(cbx, cby) || 1);
+  return (Math.acos(clamp(d, -1, 1)) * 180) / Math.PI;
+}
+/** 给任意异步步骤加超时，避免“卡在加载Medium”永远不返回 */
+function withTimeout(factory, ms, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(label + ' (timeout ' + Math.round(ms / 1000) + 's）')),
+      ms,
+    );
+    Promise.resolve().then(factory).then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}
+
+function roundRect(ctx, x, y, w, h, r) {  if (typeof ctx.roundRect === 'function') {
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, r); return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/* =========================================================================
+ * 2. 俄罗斯方块逻辑层（与渲染、输入完全解耦）
+ * ========================================================================= */
+const COLS = 10;
+const ROWS = 20;
+
+const SHAPES = {
+  I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+  J: [[1,0,0],[1,1,1],[0,0,0]],
+  L: [[0,0,1],[1,1,1],[0,0,0]],
+  O: [[1,1],[1,1]],
+  S: [[0,1,1],[1,1,0],[0,0,0]],
+  T: [[0,1,0],[1,1,1],[0,0,0]],
+  Z: [[1,1,0],[0,1,1],[0,0,0]],
+};
+const COLORS = {
+  I: '#22d3ee', J: '#6366f1', L: '#f59e0b', O: '#fde047',
+  S: '#22c55e', T: '#a855f7', Z: '#f43f5e',
+};
+const KICKS = [0, 1, -1, 2, -2];
+
+function rotateMatrix(m, dir) {
+  const n = m.length;
+  const out = Array.from({ length: n }, () => Array(n).fill(0));
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (!m[r][c]) continue;
+      if (dir > 0) out[c][n - 1 - r] = 1;   // 顺时针
+      else out[n - 1 - c][r] = 1;           // 逆时针
+    }
+  }
+  return out;
+}
+
+class Tetris {
+  constructor(onEvent = () => {}) {
+    this.onEvent = onEvent;
+    this.reset();
+  }
+
+  reset() {
+    this.board = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+    this.bag = [];
+    this.queue = [];
+    this.ensureQueue(4);
+    this.score = 0;
+    this.lines = 0;
+    this.level = 1;
+    this.combo = 0;
+    this.over = false;
+    this.paused = false;
+    this.started = false;
+    this.gravity = 0;
+    this.piece = null;
+    this.particles = [];
+    this.floats = [];
+    this.shake = 0;
+    this.stats = { moves: 0, rotations: 0, drops: 0, time: 0 };
+    this.spawn();
+  }
+
+  ensureQueue(n) {
+    while (this.queue.length < n) {
+      if (!this.bag.length) this.bag = shuffle(Object.keys(SHAPES));
+      this.queue.push(this.bag.pop());
+    }
+  }
+
+  spawn() {
+    this.ensureQueue(4);
+    const type = this.queue.shift();
+    const matrix = SHAPES[type].map((row) => row.slice());
+    const x = Math.floor((COLS - matrix[0].length) / 2);
+    let y = -1;
+    if (this.collides(matrix, x, y)) {
+      if (!this.collides(matrix, x, y - 1)) y -= 1;
+      else { this.piece = { type, matrix, x, y }; this.gameOver(); return; }
+    }
+    this.piece = { type, matrix, x, y };
+    this.gravity = 0;
+  }
+
+  collides(matrix, px, py) {
+    for (let r = 0; r < matrix.length; r++) {
+      for (let c = 0; c < matrix[r].length; c++) {
+        if (!matrix[r][c]) continue;
+        const bx = px + c, by = py + r;
+        if (bx < 0 || bx >= COLS || by >= ROWS) return true;
+        if (by >= 0 && this.board[by][bx]) return true;
+      }
+    }
+    return false;
+  }
+
+  move(dx) {
+    if (!this.live()) return false;
+    if (this.collides(this.piece.matrix, this.piece.x + dx, this.piece.y)) return false;
+    this.piece.x += dx;
+    this.stats.moves++;
+    this.onEvent({ type: 'move' });
+    return true;
+  }
+
+  /** 往一Shift n 格（撞到就停），返回实际移动格数 */
+  moveBy(dir, n) {
+    if (!this.live()) return 0;
+    let moved = 0;
+    for (let i = 0; i < n; i++) {
+      if (this.collides(this.piece.matrix, this.piece.x + dir, this.piece.y)) break;
+      this.piece.x += dir;
+      moved++;
+    }
+    if (moved > 0) {
+      this.stats.moves += moved;
+      this.onEvent({ type: 'move', steps: moved });
+    }
+    return moved;
+  }
+
+  /** 一直移到撞墙/撞块为止，返回移动格数 */
+  moveToWall(dir) {
+    if (!this.live()) return 0;
+    let n = 0;
+    while (!this.collides(this.piece.matrix, this.piece.x + dir, this.piece.y)) {
+      this.piece.x += dir;
+      n++;
+    }
+    if (n > 0) {
+      this.stats.moves += n;
+      this.onEvent({ type: 'move', steps: n });
+    }
+    return n;
+  }
+
+  rotate(dir) {
+    if (!this.live()) return false;
+    const m = rotateMatrix(this.piece.matrix, dir);
+    for (const k of KICKS) {
+      if (!this.collides(m, this.piece.x + k, this.piece.y)) {
+        this.piece.matrix = m;
+        this.piece.x += k;
+        this.stats.rotations++;
+        this.onEvent({ type: 'rotate' });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  softDrop() {
+    if (!this.live()) return false;
+    if (this.collides(this.piece.matrix, this.piece.x, this.piece.y + 1)) return false;
+    this.piece.y++;
+    this.score += 1;
+    return true;
+  }
+
+  hardDrop() {
+    if (!this.live()) return false;
+    let d = 0;
+    while (!this.collides(this.piece.matrix, this.piece.x, this.piece.y + 1)) {
+      this.piece.y++; d++;
+    }
+    this.score += d * 2;
+    this.stats.drops++;
+    this.onEvent({ type: 'harddrop', distance: d });
+    this.lock();
+    return true;
+  }
+
+  live() {
+    return this.started && !this.over && !this.paused && this.piece;
+  }
+
+  update(dt) {
+    this.shake = Math.max(0, this.shake - dt / 260);
+    for (const p of this.particles) {
+      p.gx += p.vx * dt / 16;
+      p.gy += p.vy * dt / 16;
+      p.vy += 0.0035 * dt / 16;
+      p.life -= dt;
+    }
+    if (this.particles.length) this.particles = this.particles.filter((p) => p.life > 0);
+    for (const f of this.floats) { f.gy -= 0.014 * dt / 16; f.life -= dt; }
+    this.floats = this.floats.filter((f) => f.life > 0);
+
+    if (!this.started || this.paused || this.over) return;
+    this.stats.time += dt;
+    this.gravity += dt;
+    const interval = this.dropInterval();
+    let guard = 0;
+    while (this.gravity >= interval && guard++ < 4) {
+      this.gravity -= interval;
+      this.stepDown();
+    }
+  }
+
+  dropInterval() {
+    return Math.max(80, 900 * Math.pow(0.85, this.level - 1));
+  }
+
+  stepDown() {
+    if (!this.piece) return;
+    if (!this.collides(this.piece.matrix, this.piece.x, this.piece.y + 1)) {
+      this.piece.y++;
+    } else {
+      this.lock();
+    }
+  }
+
+  lock() {
+    const p = this.piece;
+    if (!p) return;
+    let topOut = false;
+    for (let r = 0; r < p.matrix.length; r++) {
+      for (let c = 0; c < p.matrix[r].length; c++) {
+        if (!p.matrix[r][c]) continue;
+        const bx = p.x + c, by = p.y + r;
+        if (by < 0) { topOut = true; continue; }
+        this.board[by][bx] = p.type;
+      }
+    }
+    this.piece = null;
+    if (topOut) { this.gameOver(); return; }
+    this.clearLines();
+    this.spawn();
+  }
+
+  clearLines() {
+    const rows = [];
+    for (let r = 0; r < ROWS; r++) {
+      if (this.board[r].every(Boolean)) rows.push(r);
+    }
+    if (!rows.length) {
+      this.combo = 0;
+      return 0;
+    }
+
+    for (const r of rows) {
+      for (let c = 0; c < COLS; c++) {
+        const color = COLORS[this.board[r][c]] || '#fff';
+        for (let k = 0; k < 4; k++) {
+          this.particles.push({
+            gx: c + 0.5, gy: r + 0.5,
+            vx: rand(-0.16, 0.16), vy: rand(-0.22, -0.02),
+            life: rand(320, 700), maxLife: 700, color, size: rand(0.08, 0.2),
+          });
+        }
+      }
+    }
+
+    const count = rows.length;
+    for (const r of rows) {
+      this.board.splice(r, 1);
+      this.board.unshift(Array(COLS).fill(null));
+    }
+
+    const base = [0, 100, 300, 500, 800][count] || 800;
+    this.combo++;
+    const gain = Math.round(base * this.level * (1 + (this.combo - 1) * 0.25));
+    this.score += gain;
+    const linesBefore = this.lines;
+    this.lines += count;
+    this.level = 1 + Math.floor(this.lines / 10);
+    this.shake = Math.min(1, 0.35 + count * 0.18);
+
+    const label = count === 4 ? 'QUAD!' : count === 3 ? 'TRIPLE' : count === 2 ? 'DOUBLE' : '';
+    if (label) {
+      this.floats.push({ text: label, gx: COLS / 2, gy: ROWS * 0.42, life: 900, color: '#a5f3fc' });
+    }
+    this.floats.push({ text: '+' + gain, gx: COLS / 2, gy: ROWS * 0.52, life: 760, color: '#e9d5ff' });
+    this.onEvent({ type: 'clear', count, gain });
+    // 每跨过一个 10 行的倍数（10、20、30…）：等级 +1 + 语音播报
+    if (Math.floor(linesBefore / 10) < Math.floor(this.lines / 10)) {
+      this.onEvent({ type: 'milestone', lines: Math.floor(this.lines / 10) * 10, level: this.level });
+    }
+    return count;
+  }
+
+  togglePause() {
+    if (!this.started || this.over) return false;
+    this.paused = !this.paused;
+    this.onEvent({ type: 'pause', paused: this.paused });
+    return this.paused;
+  }
+
+  gameOver() {
+    this.over = true;
+    this.started = false;
+    this.onEvent({ type: 'over' });
+  }
+}
+
+/* =========================================================================
+ * 3. 渲染层（Canvas 2D，伪 3D 立体方块）
+ * ========================================================================= */
+class Renderer {
+  constructor(canvas, nextCanvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.nextCanvas = nextCanvas;
+    this.nctx = nextCanvas.getContext('2d');
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.resize();
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.lastNext = null;
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width), h = Math.max(1, rect.height);
+    this.w = w; this.h = h;
+    this.canvas.width = Math.round(w * this.dpr);
+    this.canvas.height = Math.round(h * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    const pad = Math.min(28, w * 0.05);
+    this.cell = Math.floor(Math.min((w - pad * 2) / COLS, (h - pad * 2) / ROWS));
+    this.bw = this.cell * COLS;
+    this.bh = this.cell * ROWS;
+    this.ox = Math.round((w - this.bw) / 2);
+    this.oy = Math.round((h - this.bh) / 2);
+  }
+
+  draw(game, dt) {
+    const { ctx, w, h, cell, bw, bh, ox, oy } = this;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    if (game.shake > 0.001) {
+      const s = game.shake * game.shake * 7;
+      ctx.translate(rand(-s, s), rand(-s, s));
+    }
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(80,120,255,.35)';
+    ctx.shadowBlur = 40;
+    roundRect(ctx, ox - 6, oy - 6, bw + 12, bh + 12, 14);
+    const bgGrad = ctx.createLinearGradient(ox, oy, ox + bw, oy + bh);
+    bgGrad.addColorStop(0, 'rgba(14,18,34,.92)');
+    bgGrad.addColorStop(1, 'rgba(8,10,20,.95)');
+    ctx.fillStyle = bgGrad;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(130,160,255,.16)';
+    ctx.lineWidth = 1;
+    roundRect(ctx, ox - 6, oy - 6, bw + 12, bh + 12, 14);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(140,170,255,.055)';
+    for (let c = 1; c < COLS; c++) {
+      ctx.moveTo(ox + c * cell + 0.5, oy);
+      ctx.lineTo(ox + c * cell + 0.5, oy + bh);
+    }
+    for (let r = 1; r < ROWS; r++) {
+      ctx.moveTo(ox, oy + r * cell + 0.5);
+      ctx.lineTo(ox + bw, oy + r * cell + 0.5);
+    }
+    ctx.stroke();
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const t = game.board[r][c];
+        if (t) this.block(ox + c * cell, oy + r * cell, cell, COLORS[t], 1);
+      }
+    }
+
+    if (game.piece) {
+      const p = game.piece;
+      let gy = p.y;
+      while (!game.collides(p.matrix, p.x, gy + 1)) gy++;
+      for (let r = 0; r < p.matrix.length; r++) {
+        for (let c = 0; c < p.matrix[r].length; c++) {
+          if (!p.matrix[r][c]) continue;
+          const by = gy + r;
+          if (by < 0) continue;
+          this.block(ox + (p.x + c) * cell, oy + by * cell, cell, COLORS[p.type], 1, true);
+        }
+      }
+      for (let r = 0; r < p.matrix.length; r++) {
+        for (let c = 0; c < p.matrix[r].length; c++) {
+          if (!p.matrix[r][c]) continue;
+          const by = p.y + r;
+          if (by < 0) continue;
+          this.block(ox + (p.x + c) * cell, oy + by * cell, cell, COLORS[p.type], 1);
+        }
+      }
+    }
+
+    for (const p of game.particles) {
+      const a = clamp(p.life / p.maxLife, 0, 1);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.color;
+      const size = p.size * cell;
+      ctx.beginPath();
+      ctx.arc(ox + p.gx * cell, oy + p.gy * cell, Math.max(1, size * a), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    for (const f of game.floats) {
+      const a = clamp(f.life / 700, 0, 1);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = f.color;
+      ctx.font = `800 ${Math.max(16, cell * 0.62)}px -apple-system,"Segoe UI",sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.shadowColor = f.color;
+      ctx.shadowBlur = 18;
+      ctx.fillText(f.text, ox + f.gx * cell, oy + f.gy * cell);
+      ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
+    ctx.textAlign = 'start';
+
+    this.drawNext(game);
+  }
+
+  block(x, y, size, color, alpha = 1, ghost = false) {
+    const ctx = this.ctx;
+    const pad = Math.max(1, size * 0.055);
+    const r = Math.max(2, size * 0.15);
+    const x0 = x + pad, y0 = y + pad, s = size - pad * 2;
+    if (s <= 0) return;
+
+    ctx.globalAlpha = alpha;
+    roundRect(ctx, x0, y0, s, s, r);
+
+    if (ghost) {
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = alpha * 0.28;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    const g = ctx.createLinearGradient(x0, y0, x0 + s, y0 + s);
+    g.addColorStop(0, shade(color, 0.55));
+    g.addColorStop(0.42, color);
+    g.addColorStop(1, shade(color, -0.42));
+    ctx.fillStyle = g;
+    ctx.fill();
+
+    ctx.globalAlpha = alpha * 0.55;
+    ctx.strokeStyle = 'rgba(255,255,255,.65)';
+    ctx.lineWidth = 1;
+    roundRect(ctx, x0 + 0.8, y0 + 0.8, s - 1.6, s - 1.6, r * 0.9);
+    ctx.stroke();
+
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.fillStyle = 'rgba(8,10,18,.9)';
+    roundRect(ctx, x0 + s * 0.28, y0 + s * 0.28, s * 0.44, s * 0.44, r * 0.4);
+    ctx.globalAlpha = alpha * 0.16;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  drawNext(game) {
+    const type = game.queue[0];
+    const key = type + '|' + (game.piece ? game.piece.type : '');
+    if (key === this.lastNext) return;
+    this.lastNext = key;
+
+    const ctx = this.nctx;
+    const W = this.nextCanvas.width, H = this.nextCanvas.height;
+    ctx.clearRect(0, 0, W, H);
+    if (!type) return;
+    const m = SHAPES[type];
+    const cells = [];
+    for (let r = 0; r < m.length; r++) for (let c = 0; c < m[r].length; c++) if (m[r][c]) cells.push([c, r]);
+    const xs = cells.map((p) => p[0]), ys = cells.map((p) => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const cw = maxX - minX + 1, ch = maxY - minY + 1;
+    const size = Math.min(W / (cw + 0.6), H / (ch + 0.6));
+    const offX = (W - cw * size) / 2 - minX * size;
+    const offY = (H - ch * size) / 2 - minY * size;
+    const saved = this.ctx;
+    this.ctx = ctx;
+    for (const [c, r] of cells) this.block(offX + c * size, offY + r * size, size, COLORS[type], 1);
+    this.ctx = saved;
+  }
+}
+
+/* =========================================================================
+ * 4. 手势引擎：把骨架坐标翻译成游戏动作
+ *    输入为“已镜像”的归一化off键点（x 向Right = 用户Right侧）
+ * ========================================================================= */
+const LM = {
+  LSH: 11, RSH: 12, LEL: 13, REL: 14, LWR: 15, RWR: 16,
+  LHP: 23, RHP: 24, LKN: 25, RKN: 26, LANK: 27, RANK: 28,
+};
+
+class GestureEngine {
+  constructor(handlers) {
+    this.onAction = handlers.onAction || (() => {});
+    this.onState = handlers.onState || (() => {});
+    this.onCalibrated = handlers.onCalibrated || (() => {});
+    this.upperOnly = !!handlers.upperOnly; // 上半身模式：只要求肩+手腕可见
+    this.handMode = !!handlers.handMode;   // 双手模式：全靠双手
+    this.comboMode = !!handlers.comboMode; // 上半身组合模式：身体LeftRight→到边，双手移动→1格，双手转→旋转，身体下沉→硬降
+    this.comboState = {
+      ready: false,
+      body: true,      // 身体LeftRight上膛
+      hand: true,      // 双手移动上膛
+      rot: true,       // 双手旋转上膛
+      drop: true,      // 身体下沉上膛
+      neutralSince: 0,
+      lastCmd: 0,
+      prev: null,
+      prevAng: 0,
+      movingAt: 0,
+      armLMode: 'none',
+      armRMode: 'none',
+      armLPrev: 'none',
+      armRPrev: 'none',
+      armLArmed: true,
+      armRArmed: true,
+    };
+    this.hand = { ready: false, since: 0, armed: true, lastCmd: 0, prev: null, neutralSince: 0 };
+    this.th = {
+      // —— 移动：看身体横向“平移”了多远（单位=肩宽，相对Calibrate时的站位）——
+      shiftEnter: 0.10,  // Shift超过 0.10 肩宽 → 移 1 格（约 4cm，很灵敏）
+      shiftExit: 0.06,   // 回到这个范围内才算“回位”，可再次触发
+      shiftFar: 0.40,    // Shift超过 0.40 肩宽并稳住 → 才认作“到边”
+      shiftFarHold: 220, // 大步要稳 220ms 才算数（过滤“迈大了”的瞬时过冲）
+      shiftStepMs: 120,  // 两次移动的最小间隔
+      shiftRearmMs: 80,  // 回位保持多久才重新允许移动
+      shiftHold: 40,     // 进入阈值后稳定多久才触发（防抖）
+      shiftFast: 1.8,    // 原始位移达到阈值的这个倍数时，跳过停留立即触发（快走不丢）
+      // —— 上半身组合模式：身体LeftRight→到边，双手移动→1 格，双手转→旋转，身体下沉→硬降 ——
+      bodyEdge: 0.35, bodyExit: 0.15, bodyRearm: 150,
+      handOne: 0.22, handExit: 0.12, handRearm: 120,
+      bodyDown: 0.22, downRearm: 120,
+      armUpIn: 0.45, armUpOut: 0.25,   // 手腕High于肩线 → 举手旋转
+      armOutIn: 0.85, armOutOut: 0.65, // 手腕偏离肩Medium点（横向）→ 平伸移 1 格
+      armLevel: 0.45,                  // 平伸要求手腕大致在肩线High度
+      shDrop: 0.12,      // Squat时肩膀也要下沉这么多（肩宽），用来排除“Shift时髋部微沉”
+      squatMaxLateral: 0.9, // 横向速度超过这个（肩宽/秒）时不判Squat
+      shDropUpper: 0.25,    // 上半身模式：肩膀下沉多少算Squat（肩宽）
+      // —— 旋转：举手一次 = 转一次，必须放下才能再举 ——
+      armUp: 0.50,       // 手腕High于肩线多少算举手
+      armDown: 0.28,     // Low于它算放下
+      rotMinGap: 380,    // 两次旋转的最小间隔
+      armRearmMs: 110,   // 保持放下多久才允许下一次
+      // —— Squat / pause ——
+      hipDrop: 0.22,
+      kneeBend: 140,          // 膝盖弯曲的确认线（放宽一点，浅蹲也能过）
+      squatHold: 130,
+      squatRearmMs: 110,
+      dropCooldown: 700,
+      bothHold: 520,
+      pauseCooldown: 1500,
+      // —— 可选连发模式（默认Close，按住才continuous move）——
+      das: 420,
+      arr: 260,
+    };
+    this.repeat = false; // 由 UI「连发」按钮切换
+    this.reset(true);
+  }
+
+  reset(autoCalibrate = true) {
+    this.calib = { active: autoCalibrate, done: false, samples: [], progress: 0, base: null };
+    this.last = { rotCW: 0, rotCCW: 0, drop: 0, pause: 0 };
+    this.lastMove = 0;
+    this.leanArmed = true;
+    this.leanNeutralSince = 0;
+    this.leanMode = null;      // null | 'step' | 'edge'
+    this.edgeSince = 0;
+    this.rotArmed = true;
+    this.armsDownSince = 0;
+    this.squatArmed = true;
+    this.standSince = 0;
+    this.squatSince = 0;
+    this.bothArmed = true;
+    this.bothSince = 0;
+    this.repeatDir = null;
+    this.repeatAt = 0;
+    this.smooth = { hipX: null, hipY: null, shY: null, lUp: null, rUp: null, kneeMax: null };
+    if (this.comboState) this.comboState.ready = false;
+    this.prevShift = 0;
+    this.lastNow = 0;
+    this.shiftSince = 0;
+    this.maxShift = 0;
+    this.lastShift = 0;
+    this.ready = false;
+    this.state = { label: 'Idle', intensity: 0 };
+    this.onState(this.state);
+  }
+
+  requestCalibration() {
+    this.calib = { active: true, done: false, samples: [], progress: 0, base: null };
+    this.leanArmed = true;
+    this.leanMode = null;
+    this.rotArmed = true;
+    this.squatArmed = true;
+    this.bothArmed = true;
+    this.repeatDir = null;
+    this.smooth = { hipX: null, hipY: null, shY: null, lUp: null, rUp: null, kneeMax: null };
+    if (this.comboState) this.comboState.ready = false;
+    this.prevShift = 0;
+    this.lastNow = 0;
+    this.shiftSince = 0;
+    this.maxShift = 0;
+    this.lastShift = 0;
+    this.onState({ label: 'Calibrating… stand naturally', intensity: 0 });
+  }
+
+  /** 单帧：landmarks 为镜像后的归一化坐标数组；aspect = 画面宽/High */
+  update(lm, now, aspect = 4 / 3) {
+    if (!lm || lm.length < 29) {
+      this.ready = false;
+      this.repeatDir = null;
+      this.onState({ label: 'No person detected', intensity: 0 });
+      return;
+    }
+    const f = this.features(lm, aspect);
+    if (!f.valid) {
+      this.ready = false;
+      this.repeatDir = null;
+      this.onState({ label: 'Step into frame and face the camera', intensity: 0 });
+      return;
+    }
+    this.ready = true;
+
+    // ---- off键点抖动很大，先做指数平滑再用（这是“准不准”的off键） ----
+    const A = 0.5;
+    const S = this.smooth;
+    const sm = (k, v) => (S[k] == null ? (S[k] = v) : (S[k] = S[k] * (1 - A) + v * A));
+    const hipX = sm('hipX', f.hipX);
+    const hipY = sm('hipY', f.hipY);
+    const shY = sm('shY', f.shY);
+    const lUp = sm('lUp', f.lUp);
+    const rUp = sm('rUp', f.rUp);
+    const kneeMax = f.kneeMax == null ? null : sm('kneeMax', f.kneeMax);
+
+    // ---- Calibrate：采集 40 帧站姿基线（含站位Medium心） ----
+    if (this.calib.active) {
+      this.calib.samples.push({ hipY, hipX, shY, shX: f.shX, scale: f.scale });
+      this.calib.progress = Math.min(1, this.calib.samples.length / 40);
+      this.onState({ label: 'Calibrating… stand naturally', intensity: this.calib.progress });
+      if (this.calib.samples.length >= 40) {
+        const n = this.calib.samples.length;
+        const avg = (k) => this.calib.samples.reduce((s, x) => s + x[k], 0) / n;
+        this.calib.base = { hipY: avg('hipY'), hipX: avg('hipX'), shY: avg('shY'), shX: avg('shX'), scale: avg('scale') };
+        this.calib.done = true;
+        this.calib.active = false;
+        this.calib.progress = 1;
+        this.onCalibrated();
+      }
+      return;
+    }
+    if (!this.calib.done) { this.calib.active = true; return; }
+
+    // 双手模式：整个人体判定走另一条分支
+    if (this.handMode) { this.updateHands(f, now); return; }
+    // 上半身组合模式
+    if (this.comboMode) { this.updateCombo(f, now); return; }
+
+    const T = this.th;
+    const base = this.calib.base;
+    const hipDrop = (hipY - base.hipY) / f.scale;
+    const shDrop = (shY - base.shY) / f.scale;
+    // 相对Calibrate站位，身体整体横向平移了多少（正=向用户Right侧）
+    const shift = (hipX - base.hipX) / f.scale;
+    const absShift = Math.abs(shift);
+    const rawShift = (f.hipX - base.hipX) / f.scale;
+    const absRaw = Math.abs(rawShift);
+    this.lastShift = shift;
+    if (absShift > (this.maxShift || 0)) this.maxShift = absShift;
+    const dt = Math.max(16, Math.min(80, now - (this.lastNow || now)));
+    this.lastNow = now;
+    const lateralSpeed = Math.abs(shift - this.prevShift) * (1000 / dt); // 肩宽/秒
+    this.prevShift = shift;
+
+    // Squat必须“髋和肩一起沉”；膝盖弯曲只作为附加确认（不能单独触发，
+    // 否则Big shift时两条腿都会弯，会被误判成Squat），且横向速度要小
+    const kneesBent = kneeMax === null || kneeMax < T.kneeBend;
+    // 上半身模式看不到髋/膝：用“肩膀明显下沉”近似Squat
+    const squatSignal = this.upperOnly
+      ? shDrop > T.shDropUpper
+      : (hipDrop > T.hipDrop && shDrop > T.shDrop && kneesBent);
+    const squat = squatSignal && lateralSpeed < T.squatMaxLateral;
+
+    const bothUp = lUp > T.armUp && rUp > T.armUp;
+    const leftUp = lUp > T.armUp;
+    const rightUp = rUp > T.armUp;
+    const armsDown = lUp < T.armDown && rUp < T.armDown;
+
+    /* ---- 重新上膛：所有动作都必须先回到Medium立位，才能触发下一次 ---- */
+    if (absShift < T.shiftExit) {
+      if (!this.leanNeutralSince) this.leanNeutralSince = now;
+      if (now - this.leanNeutralSince >= T.shiftRearmMs) {
+        this.leanArmed = true;
+        this.leanMode = null;
+      }
+    } else {
+      this.leanNeutralSince = 0;
+    }
+
+    if (absShift >= T.shiftEnter) {
+      if (!this.shiftSince) this.shiftSince = now;
+    } else {
+      this.shiftSince = 0;
+    }
+
+    if (absShift >= T.shiftFar) {
+      if (!this.edgeSince) this.edgeSince = now;
+    } else {
+      this.edgeSince = 0;
+    }
+
+    if (armsDown) {
+      if (!this.armsDownSince) this.armsDownSince = now;
+      if (now - this.armsDownSince >= T.armRearmMs) {
+        this.rotArmed = true;
+        this.bothArmed = true;
+      }
+    } else {
+      this.armsDownSince = 0;
+    }
+
+    if (hipDrop < T.hipDrop * 0.45) {
+      if (!this.standSince) this.standSince = now;
+      if (now - this.standSince >= T.squatRearmMs) this.squatArmed = true;
+    } else {
+      this.standSince = 0;
+    }
+
+    // 优先级：Both arms up(暂停) > Squat(硬降) > 单臂(旋转) > 倾斜(移动)
+    if (bothUp) {
+      this.repeatDir = null;
+      if (!this.bothSince) this.bothSince = now;
+      this.onState({ label: 'Both arms up', intensity: 1 });
+      if (this.bothArmed && now - this.bothSince >= T.bothHold && now - this.last.pause > T.pauseCooldown) {
+        this.last.pause = now;
+        this.bothArmed = false;
+        this.bothSince = 0;
+        this.onAction('pause');
+      }
+      return;
+    }
+    this.bothSince = 0;
+
+    if (squat) {
+      this.repeatDir = null;
+      if (!this.squatSince) this.squatSince = now;
+      this.onState({ label: 'Squat', intensity: clamp(hipDrop / T.hipDrop, 0, 1) });
+      if (this.squatArmed && now - this.squatSince >= T.squatHold && now - this.last.drop > T.dropCooldown) {
+        this.last.drop = now;
+        this.squatArmed = false;
+        this.squatSince = 0;
+        this.onAction('drop');
+      }
+      return;
+    }
+    this.squatSince = 0;
+
+    if (leftUp !== rightUp) {
+      this.repeatDir = null;
+      const arm = leftUp ? 'rotCCW' : 'rotCW';
+      this.onState({
+        label: leftUp ? 'Left hand up · rotate left' : 'Right hand up · rotate right',
+        intensity: clamp((leftUp ? f.lUp : f.rUp) / T.armUp, 0, 1),
+      });
+      // 举手是边沿触发：举一次只转一次，必须放下手再举
+      if (this.rotArmed && now - this.last[arm] > T.rotMinGap) {
+        this.last[arm] = now;
+        this.rotArmed = false;
+        this.onAction(arm === 'rotCCW' ? 'rotateCCW' : 'rotateCW');
+      }
+      return;
+    }
+
+    /* ---- 平移移动：Shift一小步 = 1 格，Shift一大步 = 到边，return to move ---- */
+    // 快走时平滑值会滞后：原始位移够大就直接放行，避免“迈了却没反应”
+    const fastStep = absRaw >= T.shiftEnter * T.shiftFast;
+    if (absShift < T.shiftEnter && !fastStep) {
+      this.repeatDir = null;
+      this.onState({ label: 'Standing', intensity: clamp(absShift / T.shiftEnter, 0, 1) });
+      return;
+    }
+
+    const dir = (absShift >= T.shiftEnter ? shift : rawShift) > 0 ? 'right' : 'left';
+    const side = dir === 'right' ? 'Right' : 'Left';
+    const intensity = clamp(absShift / T.shiftFar, 0, 1);
+    const far = absShift >= T.shiftFar;
+    const edgeAction = dir === 'right' ? 'edgeRight' : 'edgeLeft';
+    const farReady = far && now - this.edgeSince >= T.shiftFarHold;
+
+    if (this.repeat) {
+      // 可选连发：保持Shift，按 DAS/ARR continuous move（要速度、不要精度时用）
+      if (far) {
+        if (this.repeatDir !== dir) {
+          this.repeatDir = dir;
+          this.onAction(edgeAction);
+        }
+        this.onState({ label: `Big shift ${absShift.toFixed(2)} · to ${side} edge`, intensity: 1 });
+        return;
+      }
+      if (this.repeatDir !== dir) {
+        this.repeatDir = dir;
+        this.repeatAt = now + T.das;
+        this.onAction(dir);
+      } else if (now >= this.repeatAt) {
+        this.repeatAt = now + T.arr;
+        this.onAction(dir);
+      }
+      this.onState({ label: `Shift ${absShift.toFixed(2)} · continuous`, intensity });
+      return;
+    }
+
+    // 本次Shift已经动过：只有“Resume迈到更远档”才会补一次（1 格 → 到边）
+    if (!this.leanArmed) {
+      if (farReady && this.leanMode !== 'far') {
+        this.leanMode = 'far';
+        this.lastMove = now;
+        this.onAction(edgeAction);
+        this.onState({ label: `Big shift ${absShift.toFixed(2)} · to ${side} edge`, intensity: 1 });
+        return;
+      }
+      this.onState({
+        label: `${far ? 'Big shift' : 'Shift'} ${absShift.toFixed(2)} · return to move`,
+        intensity,
+      });
+      return;
+    }
+
+    if (far && !farReady) {
+      // 大步也先立刻给一次“1 格”的反馈，稳住之后再由下面的升级逻辑补到边
+      if (this.leanArmed && now - this.lastMove >= T.shiftStepMs) {
+        this.leanArmed = false;
+        this.leanMode = 'near';
+        this.lastMove = now;
+        this.onAction(dir);
+      }
+      this.onState({ label: `Big shift ${absShift.toFixed(2)} · hold for edge`, intensity });
+      return;
+    }
+
+    // 小步也要“稳住”一小会儿才触发；但快走（原始位移够大）直接放行
+    const nearReady = now - (this.shiftSince || now) >= T.shiftHold || fastStep;
+    if (now - this.lastMove >= T.shiftStepMs && (far ? farReady : nearReady)) {
+      this.leanArmed = false;
+      this.leanMode = far ? 'far' : 'near';
+      this.lastMove = now;
+      this.onAction(far ? edgeAction : dir);
+    }
+    this.onState({
+      label: far ? `Big shift ${absShift.toFixed(2)} · to ${side} edge` : `Shift ${absShift.toFixed(2)} · ${side} 1 cell`,
+      intensity,
+    });
+  }
+
+  /* ============ 上半身组合模式 ============
+   * 只需要肩 + 手腕可见：
+   *   1) 身体LeftRight移动（肩Medium点相对Calibrate站位）     → 方块一次到边
+   *   2) 双手LeftRight移动（相对身体）              → 方块移 1 格（慢/快都只 1 格）
+   *   3) 双手整体旋转（手腕连线角度变化）       → 方块旋转
+   *   4) 身体Squat（肩明显下沉）                 → 方块快速下落（硬降）
+   * 每个动作触发后都要回到Medium立位/降回原High度才能再触发。
+   */
+  updateCombo(f, now) {
+    const T = this.th;
+    const c = this.comboState;
+    const base = this.calib.base;
+    if (!base || base.shX == null) return;
+
+    const A = 0.5;
+    const S = this.smooth;
+    const sm = (k, v) => (S[k] == null ? (S[k] = v) : (S[k] = S[k] * (1 - A) + v * A));
+    const shX = sm('cShX', f.shX);
+    const shY = sm('cShY', f.shY);
+    const hmX = sm('cHmX', (f.lwX + f.rwX) / 2);
+    const hmY = sm('cHmY', (f.lwY + f.rwY) / 2);
+    const ang = Math.atan2(f.rwY - f.lwY, f.rwX - f.lwX);
+
+    // 首次进入：以当前双手位置为“Medium立位”
+    if (!c.ready) {
+      c.hx = (hmX - shX) / f.scale;
+      c.hy = (hmY - shY) / f.scale;
+      c.ang = ang;
+      c.ready = true;
+      c.body = c.hand = c.rot = c.drop = true;
+      c.prev = null;
+      c.prevAng = 0;
+      c.neutralSince = 0;
+      c.handNeutral = 0;
+      c.rotNeutral = 0;
+      c.dropNeutral = 0;
+      c.bodyNeutral = 0;
+      c.movingAt = now;
+      c.bodyMovingAt = now;
+      c.armLMode = 'none';
+      c.armRMode = 'none';
+      c.armLPrev = 'none';
+      c.armRPrev = 'none';
+      c.armLArmed = true;
+      c.armRArmed = true;
+      c.refX = base.shX;
+      c.refY = base.shY;
+      return;
+    }
+
+    // 身体位移 / Squat（相对“基准点”，基准点会在静止一段时间后自动更新，避免挪了位置就再也触发不了）
+    const body = (shX - c.refX) / f.scale;
+    const drop = (shY - c.refY) / f.scale;
+    // 双手相对身体的位置（这样身体移动不会影响“双手移动”判定）
+    const relX = (hmX - shX) / f.scale;
+    const relY = (hmY - shY) / f.scale;
+    const dHandX = relX - c.hx;
+    const dHandY = relY - c.hy;
+    const dAng = wrapDeg(((ang - c.ang) * 180) / Math.PI);
+
+    // 速度（肩宽/秒 或 度/秒）
+    let vBodyX = 0, vBodyY = 0, vHandX = 0, vHandY = 0, vAng = 0;
+    if (c.prev) {
+      const dt = Math.max(16, Math.min(120, now - c.prev.t));
+      vBodyX = ((shX - c.prev.shX) / f.scale) * (1000 / dt);
+      vBodyY = ((shY - c.prev.shY) / f.scale) * (1000 / dt);
+      vHandX = ((relX - c.prev.relX) * 1000) / dt;
+      vHandY = ((relY - c.prev.relY) * 1000) / dt;
+      vAng = Math.abs(((ang - c.prev.ang) * 180) / Math.PI) * (1000 / dt);
+    }
+    c.prev = { shX, shY, relX, relY, ang, t: now };
+    const handSpeed = Math.hypot(vHandX, vHandY);
+    const bodySpeed = Math.hypot(vBodyX, vBodyY);
+    if (handSpeed > 0.4 || vAng > 35 || Math.abs(dHandX) > 0.12) c.movingAt = now;
+    if (bodySpeed > 0.35) c.bodyMovingAt = now;
+
+    // 身体/Squat基准：静止 1.2s后以当前姿势为新基准并重新上膛
+    // （解决“迈on步/蹲完没完全站回去 → 再也触发不了”的卡死）
+    if (now - (c.bodyMovingAt || now) > 1200 && now - c.lastCmd > 500) {
+      c.refX = shX;
+      c.refY = shY;
+      c.body = true;
+      c.drop = true;
+      c.bodyNeutral = 0;
+      c.dropNeutral = 0;
+    }
+
+    // ---- 上膛 / 回位 ----
+    if (Math.abs(body) < T.bodyExit) {
+      if (!c.bodyNeutral) c.bodyNeutral = now;
+      if (now - c.bodyNeutral > T.bodyRearm) c.body = true;
+    } else c.bodyNeutral = 0;
+
+    if (Math.abs(dHandX) < T.handExit && Math.abs(dHandY) < T.handExit) {
+      if (!c.handNeutral) c.handNeutral = now;
+      if (now - c.handNeutral > T.handRearm) c.hand = true;
+    } else c.handNeutral = 0;
+
+    if (Math.abs(dAng) < 12) {
+      if (!c.rotNeutral) c.rotNeutral = now;
+      if (now - c.rotNeutral > T.handRearm) c.rot = true;
+    } else c.rotNeutral = 0;
+
+    if (drop < 0.10) {
+      if (!c.dropNeutral) c.dropNeutral = now;
+      if (now - c.dropNeutral > T.downRearm) c.drop = true;
+    } else c.dropNeutral = 0;
+
+    // 双手/旋转 长时间静止 → 自动把当前位置当作新Medium立位（避免回不到原位卡死）
+    if (c.movingAt && now - c.movingAt > 1200 && handSpeed < 0.3 && vAng < 30) {
+      c.hx = relX; c.hy = relY; c.ang = ang;
+      c.hand = true; c.rot = true;
+      c.handNeutral = 0; c.rotNeutral = 0;
+      // 注意：不能 c.prev = null —— 那样下一帧 bodySpeed/handSpeed 会算成 0，
+      // 导致身体基准也跟着每帧重置，身体LeftRight移动永远触发不了。
+    }
+
+    const cool = (ms) => now - c.lastCmd >= ms;
+
+    // ---- 手臂动作：单手上举 = 旋转，单手平伸 = 移 1 格 ----
+    // 比“双手移动距离/双手连线角度”稳得多：上举只有High度一个量，平伸只有横向偏移一个量
+    const armLUp = sm('cLUp', f.lUp);
+    const armRUp = sm('cRUp', f.rUp);
+    const armLOut = sm('cLOut', (f.shX - f.lwX) / f.scale);
+    const armROut = sm('cROut', (f.rwX - f.shX) / f.scale);
+    const armLLvl = sm('cLLvl', Math.abs(f.lwY - f.shY) / f.scale);
+    const armRLvl = sm('cRLvl', Math.abs(f.rwY - f.shY) / f.scale);
+    const decideArm = (prev, up, out, lvl) => {
+      if (prev === 'up' && up > T.armUpOut) return 'up';
+      if (prev === 'out' && out > T.armOutOut && lvl < T.armLevel + 0.2) return 'out';
+      if (up > T.armUpIn) return 'up';
+      if (out > T.armOutIn && lvl < T.armLevel) return 'out';
+      return 'none';
+    };
+    c.armLMode = decideArm(c.armLMode, armLUp, armLOut, armLLvl);
+    c.armRMode = decideArm(c.armRMode, armRUp, armROut, armRLvl);
+    // 只要手臂姿态发生变化（比如 平伸 → 上举）就重新上膛，
+    // 不用先完全放下手；否则上一次动作后手臂没回到“下垂”，后面所有动作都会被stuck
+    if (c.armLMode !== c.armLPrev) { c.armLArmed = true; c.armLPrev = c.armLMode; }
+    if (c.armRMode !== c.armRPrev) { c.armRArmed = true; c.armRPrev = c.armRMode; }
+    if (c.armLMode === 'none') c.armLArmed = true;
+    if (c.armRMode === 'none') c.armRArmed = true;
+
+    // 4) 身体Squat → 硬降
+    if (c.drop && drop >= T.bodyDown && cool(450)) {
+      c.lastCmd = now; c.drop = false;
+      this.onAction('drop');
+      this.onState({ label: 'Body drop · hard drop', intensity: 1 });
+      return;
+    }
+
+    // 3) 单手上举 → 旋转（双手同时上举不算，避免LeftRight同时触发互相抵消）
+    if (c.armLMode === 'up' && c.armLArmed && c.armRMode !== 'up' && cool(300)) {
+      c.lastCmd = now; c.armLArmed = false;
+      this.onAction('rotateCCW');
+      this.onState({ label: 'Left hand up · rotate left', intensity: 1 });
+      return;
+    }
+    if (c.armRMode === 'up' && c.armRArmed && c.armLMode !== 'up' && cool(300)) {
+      c.lastCmd = now; c.armRArmed = false;
+      this.onAction('rotateCW');
+      this.onState({ label: 'Right hand up · rotate right', intensity: 1 });
+      return;
+    }
+
+    // 2) 单手向侧面平伸 → 移 1 格
+    if (c.armLMode === 'out' && c.armLArmed && cool(180)) {
+      c.lastCmd = now; c.armLArmed = false;
+      this.onAction('left');
+      this.onState({ label: 'Left arm out · left 1 cell', intensity: 1 });
+      return;
+    }
+    if (c.armRMode === 'out' && c.armRArmed && cool(180)) {
+      c.lastCmd = now; c.armRArmed = false;
+      this.onAction('right');
+      this.onState({ label: 'Right arm out · right 1 cell', intensity: 1 });
+      return;
+    }
+
+    // 1) 身体LeftRight移动 → 方块到边
+    if (c.body && Math.abs(body) >= T.bodyEdge && cool(280)) {
+      const right = body > 0;
+      c.lastCmd = now; c.body = false;
+      this.onAction(right ? 'edgeRight' : 'edgeLeft');
+      this.onState({ label: `Body ${right ? 'Right' : 'Left'} · to edge`, intensity: 1 });
+      return;
+    }
+
+    this.onState({
+      label: drop > T.bodyDown * 0.5
+        ? 'Squatting…'
+        : ([c.armLMode === 'up' ? 'L up' : c.armLMode === 'out' ? 'L out' : '',
+            c.armRMode === 'up' ? 'R up' : c.armRMode === 'out' ? 'R out' : ''].filter(Boolean).join(' ') || 'Upper body ready'),
+      intensity: clamp(Math.max(Math.abs(body) / T.bodyEdge, Math.abs(dHandX) / T.handOne), 0, 1),
+    });
+  }
+
+  /* ============ 双手模式 ============
+   * 就位：双手举到肩以上并保持 0.4s，记录“双手Medium点”和“两手连线角度”
+   * Left / Right：双手整体平移，慢 = 1 格，快 = 到底
+   * 下压：双手快速向下 → 硬降
+   * 旋转：双手整体转（连线角度变化）→ Right旋 / Left旋
+   */
+  updateHands(f, now) {
+    const h = this.hand;
+    const midX = (f.lwX + f.rwX) / 2;
+    const midY = (f.lwY + f.rwY) / 2;
+    const ang = Math.atan2(f.rwY - f.lwY, f.rwX - f.lwX);
+
+    // 1) 未就位：等双手举起
+    if (!h.ready) {
+      if (f.lUp < -0.35 || f.rUp < -0.35) {
+        h.since = 0;
+        this.onState({ label: 'Raise both hands above chest (hold 0.25s)', intensity: 0 });
+        return;
+      }
+      if (!h.since) h.since = now;
+      const prog = clamp((now - h.since) / 250, 0, 1);
+      this.onState({ label: 'Keep both hands raised…', intensity: prog });
+      if (prog >= 1) {
+        h.ready = true;
+        h.mx = midX; h.my = midY; h.ang = ang;
+        h.armed = true; h.prev = null; h.neutralSince = 0; h.lastCmd = 0;
+        h.movingAt = now;
+      }
+      return;
+    }
+
+    // 注意：就位后不再因为“手放Low了”退回未就位状态。
+    // 之前“双手下压硬降”会把双手压到胸口以下，直接被判成退出就位 → 游戏Medium途突然没反应。
+    // 现在手放Low也只会被当成“当前位置的新基线”，由下面的自动重新就位处理。
+
+    const dx = (midX - h.mx) / f.scale;
+    const dy = (midY - h.my) / f.scale;
+    const dAng = wrapDeg(((ang - h.ang) * 180) / Math.PI);
+
+    let vx = 0, vy = 0;
+    if (h.prev) {
+      const dt = Math.max(16, Math.min(120, now - h.prev.t));
+      vx = ((dx - h.prev.dx) * 1000) / dt;
+      vy = ((dy - h.prev.dy) * 1000) / dt;
+    }
+    const speed = Math.hypot(vx, vy);
+    const angSpeed = h.prevD == null ? 0 : Math.abs(dAng - h.prevD) * 25; // 近似 度/秒
+    h.prevD = dAng;
+    h.prev = { dx, dy, t: now };
+    if (speed > 0.45 || angSpeed > 25) h.movingAt = now;
+
+    const recenter = () => {
+      h.mx = midX; h.my = midY; h.ang = ang;
+      h.armed = true; h.neutralSince = 0; h.prev = null; h.prevD = 0;
+    };
+
+    // 回位重新上膛：回不到原位也不要卡死——停住 0.7s就以“当前位置”为新起点
+    if (!h.armed) {
+      const back = Math.hypot(dx, dy) < 0.14 && Math.abs(dAng) < 10;
+      if (back) { if (!h.neutralSince) h.neutralSince = now; } else h.neutralSince = 0;
+      if (h.neutralSince && now - h.neutralSince > 120) {
+        h.armed = true; h.neutralSince = 0;
+        this.onState({ label: 'Ready', intensity: 1 });
+        return;
+      }
+      if (now - (h.disarmAt || 0) > 800) {
+        recenter();
+        this.onState({ label: 'Re-centered (current hand position is the new start)', intensity: 1 });
+        return;
+      }
+      this.onState({ label: back ? 'Return to start position…' : 'Hold still 0.7s to re-center', intensity: back ? 0.8 : 0.4 });
+      return;
+    }
+
+    // 长时间静止（人也可能挪了位置）→ 静默重设基线，避免越用越偏
+    if (h.movingAt && now - h.movingAt > 2000) {
+      h.mx = midX; h.my = midY; h.ang = ang;
+      h.prev = null; h.prevD = 0;
+    }
+
+    const cool = (ms) => now - h.lastCmd >= ms;
+
+    // 4) 双手整体旋转（两手连线角度变化）
+    if (Math.abs(dAng) >= 30 && angSpeed >= 70 && cool(400)) {
+      h.lastCmd = now; h.armed = false; h.disarmAt = now;
+      this.onAction(dAng > 0 ? 'rotateCW' : 'rotateCCW');
+      this.onState({ label: dAng > 0 ? 'Both hands CW · rotate right' : 'Both hands CCW · rotate left', intensity: 1 });
+      return;
+    }
+    // 1) 双手快速向下
+    if (dy >= 0.30 && vy >= 1.2 && cool(500)) {
+      h.lastCmd = now; h.armed = false; h.disarmAt = now;
+      this.onAction('drop');
+      this.onState({ label: 'Both hands down · hard drop', intensity: 1 });
+      return;
+    }
+    // 2/3) 双手整体LeftRight
+    if (Math.abs(dx) >= 0.28 && cool(150)) {
+      const right = dx > 0;
+      const fast = Math.abs(vx) >= 1.6;
+      h.lastCmd = now; h.armed = false; h.disarmAt = now;
+      this.onAction(fast ? (right ? 'edgeRight' : 'edgeLeft') : (right ? 'right' : 'left'));
+      this.onState({
+        label: `${right ? 'Right' : 'Left'} move · ${fast ? 'fast · to edge' : 'slow · 1 cell'}`,
+        intensity: 1,
+      });
+      return;
+    }
+
+    this.onState({ label: 'Hands ready', intensity: clamp(Math.hypot(dx, dy) / 0.4, 0, 1) });
+  }
+
+  features(lm, aspect = 4 / 3) {
+    const g = (i) => lm[i];
+    // 上半身 / 双手模式：只要求肩和手腕可见（站得近、画面只拍到胸部以上也能用）
+    const need = this.upperOnly || this.handMode
+      ? [LM.LSH, LM.RSH, LM.LWR, LM.RWR]
+      : [LM.LSH, LM.RSH, LM.LHP, LM.RHP, LM.LWR, LM.RWR];
+    for (const i of need) {
+      if ((g(i).visibility ?? 0) < 0.45) return { valid: false };
+    }
+    const sh = { x: (g(11).x + g(12).x) / 2, y: (g(11).y + g(12).y) / 2 };
+    const hip = { x: (g(23).x + g(24).x) / 2, y: (g(23).y + g(24).y) / 2 };
+    const sw = Math.hypot(g(11).x - g(12).x, g(11).y - g(12).y);
+    const torso = Math.hypot(sh.x - hip.x, sh.y - hip.y);
+    // 上半身 / 双手模式下髋/膝不可靠，只能用肩宽当尺度
+    const scale = Math.max(sw, this.upperOnly || this.handMode ? 0 : torso * 0.6, 1e-4);
+    if (scale < 0.045) return { valid: false };
+
+    // 两条腿分别算膝角，取“较直的那条”作为判定依据：
+    // Shift/跨步时通常只有一条腿弯，取平均会被单腿带偏，取 max 才能要求“两条腿都弯”
+    let kneeMax = null;
+    if ((g(25).visibility ?? 0) > 0.35 && (g(26).visibility ?? 0) > 0.35 &&
+        (g(27).visibility ?? 0) > 0.35 && (g(28).visibility ?? 0) > 0.35) {
+      const l = angleAt(g(23), g(25), g(27));
+      const r = angleAt(g(24), g(26), g(28));
+      kneeMax = Math.max(l, r);
+    }
+
+    const lw = g(15), rw = g(16);
+
+    return {
+      valid: true,
+      hipY: (g(23).visibility ?? 0) > 0.45 ? hip.y : sh.y,
+      // 上半身模式用肩Medium点当“身体Medium心”，横移判定照常工作
+      hipX: this.upperOnly ? sh.x : hip.x,
+      shY: sh.y,
+      shX: sh.x,
+      lwX: lw.x, lwY: lw.y,
+      rwX: rw.x, rwY: rw.y,
+      scale,
+      lUp: (sh.y - lw.y) / scale,
+      rUp: (sh.y - rw.y) / scale,
+      kneeMax,
+    };
+  }
+}
+
+/* =========================================================================
+ * 5. 视觉层：摄像头 + MediaPipe PoseLandmarker
+ * ========================================================================= */
+const VISION_CDNS = [
+  './vendor/mediapipe',
+  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',
+  'https://unpkg.com/@mediapipe/tasks-vision@0.10.14',
+  'https://registry.npmmirror.com/@mediapipe/tasks-vision/0.10.14/files',
+];
+const MODEL_URLS = [
+  './models/pose_landmarker_lite.task',
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+];
+
+const BONES = [
+  [0, 11], [0, 12], [11, 12], [11, 13], [13, 15], [12, 14], [14, 16],
+  [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28],
+  [11, 24], [12, 23],
+];
+
+function mirrorLandmarks(lm) {
+  return lm.map((p) => ({ x: 1 - p.x, y: p.y, z: p.z, visibility: p.visibility }));
+}
+
+class MotionVision {
+  constructor({ video, overlay, onPose, onStatus, onErrorDetail, onFatal, onStale }) {
+    this.video = video;
+    this.overlay = overlay;
+    this.octx = overlay.getContext('2d');
+    this.onPose = onPose;
+    this.onStatus = onStatus;
+    this.onErrorDetail = onErrorDetail || (() => {});
+    this.onFatal = onFatal || (() => {});
+    this.onStale = onStale || null;
+    this.running = false;
+    this.lastDetect = 0;
+    this.landmarker = null;
+    this.stream = null;
+    this.errStreak = 0;
+    this.lastPoseAt = 0;
+    this.hasSeenPose = false;
+    this.noPoseSince = 0;
+    this.lastLmPos = null;
+    this.lastLmChangeAt = 0;
+    this.lastMotionRatio = 0;
+    this.lastStaleAt = 0;
+    this.lastFrameAt = 0;
+    this.watchingFrames = false;
+    this.lastSig = null;
+    this.stillCount = 0;
+    this.lastSigAt = 0;
+    this.lastVideoTime = -1;
+    this.videoStallSince = 0;
+    this.recovering = false;
+    this.glRecovering = false;
+    this.hiddenAt = 0;
+    this.lastGlRetry = 0;
+    this.lastRecoverAt = 0;
+    this.recoverCount = 0;
+    this.recoverWindowStart = 0;
+    this.fileset = null;
+    this.modelBytes = null;
+    this.PoseLandmarker = null;
+    // 默认 IMAGE 模式：每帧独立检测，不保留跟踪状态（VIDEO 模式跟踪器偶发“stuck不动”）
+    // 想用 VIDEO 模式可以加 ?video=1
+    let videoModeParam = false;
+    try { videoModeParam = new URLSearchParams(location.search).get('video') === '1'; } catch { /* ignore */ }
+    this.useImageMode = !videoModeParam;
+    new ResizeObserver(() => this.resizeOverlay()).observe(overlay);
+    this.resizeOverlay();
+  }
+
+  resizeOverlay() {
+    const r = this.overlay.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.overlay.width = Math.max(1, Math.round(r.width * dpr));
+    this.overlay.height = Math.max(1, Math.round(r.height * dpr));
+    this.octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /** 预检 WebGL：MediaPipe 的图像预处理依赖它，拿不到上下文就会报 activeTexture 之类的错 */
+  static webglAvailable() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 1; c.height = 1;
+      const gl = c.getContext('webgl2') || c.getContext('webgl');
+      if (!gl) return false;
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async start() {
+    if (this.running) return;
+    try {
+      this.onStatus('Requesting camera permission…');
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 } },
+      });
+      this.video.srcObject = this.stream;
+      await this.video.play().catch(() => {});
+
+      this.onStatus('Preparing vision…');
+      // GPU 进程刚崩溃/重启时 WebGL 可能要过几秒才恢复：先等最多 10s再报错
+      let glOk = MotionVision.webglAvailable();
+      for (let i = 0; i < 20 && !glOk; i++) {
+        this.onStatus(`Waiting for the graphics context (GPU process restarting)… ${Math.round((i + 1) * 0.5)}s`);
+        await new Promise((r) => setTimeout(r, 500));
+        glOk = MotionVision.webglAvailable();
+      }
+      if (!glOk) {
+        throw new Error(
+          'The browser cannot create a WebGL context, so pose recognition cannot start (MediaPipe image preprocessing needs WebGL). Common causes: (1) too many tabs of this page open, exhausting WebGL contexts (2) GPU process died (sleep/wake, driver issues) (3) hardware acceleration is off.'
+          + 'Fully quit the browser (end all ' + (navigator.userAgent.includes('Edg/') ? 'msedge' : 'chrome') + '.exe processes) and reopen; '
+          + 'if it still fails, check ' + gpuUrl() + ' for whether WebGL is Hardware accelerated; '
+          + 'You can also try start-chrome-software.bat (forces software rendering).',
+        );
+      }
+      await this.loadModel();
+    } catch (err) {
+      // failed时一定要把摄像头释放掉，否则Retry会变成 NotReadableError（设备被自己占着）
+      try { this.stream?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+      this.stream = null;
+      this.video.srcObject = null;
+      this.landmarker = null;
+      throw err;
+    }
+
+    this.running = true;
+    this.watchVideoFrames();
+    this.lastPoseAt = nowMs();
+    this.lastRecoverAt = 0;
+    this.onStatus('Recognition ready');
+    this.stream.getVideoTracks().forEach((t) => {
+      t.addEventListener('ended', () => {
+        this.onStatus('Camera disconnected (possibly in use by another app)');
+      });
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.hiddenAt = nowMs();
+        return;
+      }
+      if (!this.running) return;
+      this.lastDetect = 0;
+      this.lastFrameAt = nowMs();
+      this.lastPoseAt = nowMs();
+      this.videoStallSince = 0;
+      this.lastVideoTime = -1;
+      // 离on超过 20s（多半是电脑睡眠/锁屏）→ 回前台后做一次“重建式”恢复：
+      // 先等 GPU 进程回来（最多 8s），再重建模型、重on摄像头，全程自动。
+      if (this.hiddenAt && nowMs() - this.hiddenAt > 20000) {
+        setTimeout(() => this.afterWake(), 800);
+      }
+    });
+    this.loop();
+  }
+
+  /** wake后恢复：等 WebGL 回来 → 重建识别模型 + 重新获取摄像头，failed才提示用户 */
+  async afterWake() {
+    if (!this.running || this.recovering) return;
+    await this.reinitAfterGL();
+  }
+
+  /** Graphics context失效后的统一恢复流程：等 GPU 回来，再重建模型和摄像头 */
+  async reinitAfterGL() {
+    if (this.glRecovering || this.recovering) return;
+    this.glRecovering = true;
+    this.recovering = true;
+    try {
+      this.onStatus('Graphics context lost — reinitializing…');
+      // wake后 GPU 进程恢复需要时间，轮询等待最多约 8s
+      let ok = MotionVision.webglAvailable();
+      for (let i = 0; i < 16 && !ok; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        if (!this.running) return;
+        ok = MotionVision.webglAvailable();
+      }
+      if (!ok) {
+        throw new Error('WebGL context is still unavailable (GPU process did not recover)');
+      }
+      try { this.landmarker?.close?.(); } catch { /* ignore */ }
+      this.landmarker = null;
+      await this.buildLandmarker(true);
+      await this.restartCamera();
+      this.errStreak = 0;
+      this.hasSeenPose = false;
+      this.noPoseSince = 0;
+      this.lastLmPos = null;
+      this.lastLmChangeAt = 0;
+      this.lastPoseAt = nowMs();
+      this.lastDetect = 0;
+      this.lastVideoTime = -1;
+      this.videoStallSince = 0;
+      this.onStatus('Recognition restored');
+    } catch (e) {
+      this.running = false;
+      try { this.stream?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+      this.stream = null;
+      this.video.srcObject = null;
+      this.onStatus('WebGL context unavailable — vision stopped');
+      this.onFatal?.('Browser WebGL context unavailable (' + (e.message || e) + '). Tap Retry to reinitialize; if that fails, tap Reload page; if it still fails, fully quit and reopen the browser.');
+    } finally {
+      this.glRecovering = false;
+      this.recovering = false;
+    }
+  }
+
+  async fetchModel() {
+    const custom = new URLSearchParams(location.search).get('model');
+    const urls = custom ? [custom] : MODEL_URLS;
+    const errors = [];
+    for (const url of urls) {
+      // 每个地址最多试 2 次（偶发 abort / 网络抖动时自动Retry，不用手动点Retry）
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 30000);
+          const res = await fetch(url, { cache: 'force-cache', signal: ctrl.signal });
+          clearTimeout(timer);
+          if (!res.ok) { errors.push(`${url} → HTTP ${res.status}`); break; }
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength < 100000) { errors.push(`${url} → content too small`); break; }
+          return new Uint8Array(buf);
+        } catch (e) {
+          errors.push(`${url} → attempt ${attempt}: ${e.message || e}`);
+        }
+      }
+    }
+    throw new Error('Failed to load the pose model. Put pose_landmarker_lite.task into ./models/ or pass ?model=<url>.\n' + errors.join('\n'));
+  }
+
+  /** 长时间下载时在状态栏里跑秒表，让人知道没死 */
+  tickingStatus(label) {
+    const t0 = performance.now();
+    this.onStatus(label + '（0s）');
+    const timer = setInterval(() => {
+      this.onStatus(`${label}（${Math.round((performance.now() - t0) / 1000)}s）`);
+    }, 500);
+    return () => { clearInterval(timer); this.onStatus(label); };
+  }
+
+  async loadModel() {
+    const errors = [];
+    for (let i = 0; i < VISION_CDNS.length && !this.fileset; i++) {
+      const rawBase = VISION_CDNS[i];
+      let base = rawBase;
+      try {
+        // 相对地址（本地 vendor）转成绝对地址，后面拼 /vision_bundle.mjs 和 /wasm
+        base = new URL(rawBase.endsWith('/') ? rawBase : rawBase + '/', location.href).href.replace(/\/$/, '');
+      } catch { /* keep as-is */ }
+      const host = new URL(base, location.href).host;
+      let stopTick = () => {};
+      try {
+        const mod = await withTimeout(
+          () => import(`${base}/vision_bundle.mjs`),
+          15000, 'Engine script load timeout',
+        );
+        this.PoseLandmarker = mod.PoseLandmarker;
+        stopTick = this.tickingStatus(`Downloading vision engine (~9MB, first time is slow · ${host})`);
+        this.fileset = await withTimeout(
+          () => mod.FilesetResolver.forVisionTasks(`${base}/wasm`),
+          90000, 'Vision engine download timeout',
+        );
+        this.wasmBase = `${base}/wasm`;
+      } catch (e) {
+        errors.push(`${host}: ${e.message}`);
+        this.fileset = null;
+      } finally {
+        stopTick();
+      }
+    }
+    if (!this.fileset) {
+      throw new Error('Vision engine failed to load — ' + errors.join('；'));
+    }
+
+    const stopModelTick = this.tickingStatus('Downloading pose model (~5.5MB)');
+    try {
+      this.modelBytes = await withTimeout(() => this.fetchModel(), 60000, 'Pose model download timeout');
+    } finally {
+      stopModelTick();
+    }
+    await this.buildLandmarker();
+  }
+
+  async buildLandmarker(forceCPU = false) {
+    // 有的版本会把 buffer 转移给 wasm，重建前确保数据还在；不在就重新下载
+    if (!this.modelBytes || this.modelBytes.byteLength === 0) {
+      this.modelBytes = await this.fetchModel();
+    }
+    const make = (delegate) => ({
+      baseOptions: { modelAssetBuffer: this.modelBytes, delegate },
+      runningMode: this.useImageMode ? 'IMAGE' : 'VIDEO',
+      numPoses: 1,
+      minPoseDetectionConfidence: 0.5,
+      minPosePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+      outputSegmentationMasks: false,
+    });
+
+    // 默认走 CPU：GPU delegate 在部分显卡/驱动上会stuck初始化（实测复现），
+    // 而 lite 模型跑 CPU 在 24fps 下完全够用。想要 GPU 用 ?delegate=gpu 显式on启。
+    const wantGPU = !forceCPU && new URLSearchParams(location.search).get('delegate') === 'gpu';
+
+    if (wantGPU) {
+      this.onStatus('Loading recognition model (GPU)…');
+      try {
+        this.landmarker = await withTimeout(
+          () => this.PoseLandmarker.createFromOptions(this.fileset, make('GPU')),
+          8000, 'GPU init timeout',
+        );
+        return;
+      } catch (e) {
+        console.warn('[vision] GPU init failed — using CPU: ', e.message);
+      }
+    }
+
+    if (!this.modelBytes || this.modelBytes.byteLength === 0) {
+      this.modelBytes = await this.fetchModel();
+    }
+    this.onStatus('Loading recognition model (CPU)…');
+    this.landmarker = await withTimeout(
+      () => this.PoseLandmarker.createFromOptions(this.fileset, make('CPU')),
+      15000, 'CPU init timeout',
+    );
+  }
+
+  /** 重建摄像头流（画面定格的真正解法，光重建模型没用） */
+  async restartCamera() {
+    try { this.stream?.getTracks().forEach((t) => t.stop()); } catch { /* ignore */ }
+    this.stream = null;
+    this.video.srcObject = null;
+    const stream = await withTimeout(() => navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 } },
+    }), 8000, 'Camera reopen timeout');
+    this.stream = stream;
+    this.video.srcObject = stream;
+    await this.video.play().catch(() => {});
+    // 帧监听链保持单条即可，这里只重置“最后一帧时间”
+    this.lastFrameAt = nowMs();
+    this.lastSig = null;
+    this.stillCount = 0;
+    this.lastVideoTime = -1;
+    this.videoStallSince = 0;
+  }
+
+  /** Recognition interrupted自愈：画面stuck就重on摄像头，否则重建 landmarker；反复failed则停下来报错 */
+  async recover(reason) {
+    if (this.recovering || !this.running) return;
+    const now = nowMs();
+    if (!this.recoverCount || now - this.recoverWindowStart > 60000) {
+      this.recoverCount = 0;
+      this.recoverWindowStart = now;
+    }
+    this.recoverCount++;
+    if (this.recoverCount > 3) {
+      this.running = false;
+      const msg = 'Recognition keeps failing (' + reason + ') — stopped retrying';
+      this.onStatus(msg);
+      this.onFatal?.(msg);
+      return;
+    }
+
+    this.recovering = true;
+    this.lastRecoverAt = now;
+    // VIDEO 模式反复报错时退到 IMAGE 模式（无状态逐帧推理，绕on时间戳/跟踪器问题）
+    if (/repeated inference errors|inference/i.test(reason) && this.recoverCount >= 2 && !this.useImageMode) {
+      this.useImageMode = true;
+      console.warn('[vision] VIDEO mode keeps failing — switching to IMAGE mode');
+    }
+    this.lastRecoverReason = reason;
+    console.warn('[vision] recognition interrupted, reconnecting: ', reason, '(' + this.recoverCount + '/3)');
+    try {
+      this.onStatus('Recognition interrupted (' + reason + ') — reconnecting…');
+      if (/stuck|stuck|disconnected|disconnect/i.test(reason)) {
+        // 只重on摄像头（实测在这里Close旧模型再新建 WebGL 上下文容易failed，不要重建模型）
+        await this.restartCamera();
+      } else {
+        try { this.landmarker?.close?.(); } catch { /* ignore */ }
+        this.landmarker = null;
+        await this.buildLandmarker(true);
+        // 人明明在画面里却认不到：第二次起连摄像头一起重on（排除流异常）
+        if (/person detected|person/i.test(reason) && this.recoverCount >= 2) {
+          await this.restartCamera();
+        }
+      }
+      this.errStreak = 0;
+      this.hasSeenPose = false;
+      this.noPoseSince = 0;
+      this.lastLmPos = null;
+      this.lastLmChangeAt = 0;
+      this.lastPoseAt = nowMs();
+      this.videoStallSince = 0;
+      this.lastVideoTime = -1;
+      this.onStatus('Recognition restored');
+    } catch (e) {
+      this.onStatus('Recognition reconnect failed: ' + (e.message || e));
+    } finally {
+      this.recovering = false;
+    }
+  }
+
+  /** 用 requestVideoFrameCallback 监听“真的来了新画面”；摄像头冻结时它不会回调 */
+  watchVideoFrames() {
+    const v = this.video;
+    if (!v || typeof v.requestVideoFrameCallback !== 'function' || this.watchingFrames) return;
+    this.watchingFrames = true;
+    this.lastFrameAt = nowMs();
+    const onFrame = () => {
+      this.lastFrameAt = nowMs();
+      if (this.running && this.video === v) v.requestVideoFrameCallback(onFrame);
+      else this.watchingFrames = false;
+    };
+    v.requestVideoFrameCallback(onFrame);
+  }
+
+  /** 画面内容冻结检测：有些摄像头会一直重复最后一帧，帧回调照样触发，只能比像素 */
+  checkFrozenFrame() {
+    const v = this.video;
+    if (!v || v.readyState < 2) return;
+    try {
+      if (!this.sigCanvas) {
+        this.sigCanvas = document.createElement('canvas');
+        this.sigCanvas.width = 32;
+        this.sigCanvas.height = 24;
+        this.sigCtx = this.sigCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      this.sigCtx.drawImage(v, 0, 0, 32, 24);
+      const data = this.sigCtx.getImageData(0, 0, 32, 24).data;
+      if (this.lastSig) {
+        let changed = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (Math.abs(data[i] - this.lastSig[i]) > 8
+            || Math.abs(data[i + 1] - this.lastSig[i + 1]) > 8
+            || Math.abs(data[i + 2] - this.lastSig[i + 2]) > 8) changed++;
+        }
+        const ratio = changed / (32 * 24);
+        this.lastMotionRatio = ratio;
+        this.stillCount = ratio === 0 ? (this.stillCount || 0) + 1 : 0;
+        if (this.stillCount >= 4) {
+          this.stillCount = 0;
+          this.lastSig = null;
+          this.recover('Camera image stuck (image unchanged)');
+          return;
+        }
+      }
+      this.lastSig = new Uint8ClampedArray(data);
+    } catch { /* ignore */ }
+  }
+
+  loop() {
+    const tick = (now) => {
+      if (!this.running) return;
+      requestAnimationFrame(tick);
+      if (this.recovering) return;
+      const v = this.video;
+      if (!v) return;
+      // 标签页在后台时浏览器会节流 rAF / 视频，不做卡顿判断，回前台再重置
+      if (document.hidden) {
+        this.lastVideoTime = -1;
+        this.videoStallSince = 0;
+        return;
+      }
+
+      // 摄像头画面冻结：优先看“有没有新帧送来”（currentTime 在冻结时仍可能Resume走）
+      // 注意：要在 readyState 判断之前检测 —— 摄像头流disconnected时 readyState 可能掉到 0，
+      // 若先 return 就永远发现不了“画面已经停了”。
+      if (this.watchingFrames && this.lastFrameAt && now - this.lastFrameAt > 3000) {
+        this.lastFrameAt = now;
+        this.recover('Camera image stuck (no new frames)');
+        return;
+      }
+      if (v.readyState < 2) return;
+      // 每 0.7s比一次缩略图像素，防止“帧回调在跑但画面内容不动”
+      if (now - (this.lastSigAt || 0) > 700) {
+        this.lastSigAt = now;
+        this.checkFrozenFrame();
+      }
+      // 兜底：不支持 requestVideoFrameCallback 时看 currentTime
+      if (!this.watchingFrames) {
+        if (v.currentTime !== this.lastVideoTime) {
+          this.lastVideoTime = v.currentTime;
+          this.videoStallSince = 0;
+        } else if (!this.videoStallSince) {
+          this.videoStallSince = now;
+        } else if (now - this.videoStallSince > 3000) {
+          this.videoStallSince = now;
+          this.recover('Camera image stuck');
+          return;
+        }
+      }
+
+      if (now - this.lastDetect < 1000 / 24) return; // 24fps 推理足够，省电
+      this.lastDetect = now;
+      let lm = null;
+      try {
+        const res = this.useImageMode
+          ? this.landmarker.detect(v)
+          : this.landmarker.detectForVideo(v, now);
+        this.errStreak = 0;
+        const raw = res?.landmarks?.[0] || null;
+        lm = raw ? mirrorLandmarks(raw) : null;
+        if (lm) {
+          this.lastPoseAt = now;
+          this.hasSeenPose = true;
+          this.recoverCount = 0;
+          // 记录“距上次off键点变化多久”（只用于诊断）
+          let changed = false;
+          if (this.lastLmPos) {
+            const n = Math.min(lm.length, this.lastLmPos.length);
+            for (let i = 0; i < n; i++) {
+              if (Math.abs(lm[i].x - this.lastLmPos[i].x) > 0.002 || Math.abs(lm[i].y - this.lastLmPos[i].y) > 0.002) { changed = true; break; }
+            }
+          } else changed = true;
+          if (changed) this.lastLmChangeAt = now;
+          this.lastLmPos = lm.map((p) => ({ x: p.x, y: p.y }));
+          // 画面在明显动、但off键点 2.5s完全不变 → MediaPipe 的 WebGL 推理卡在旧结果上。
+          // 这台机器上重建模型/新建 WebGL 上下文会failed，所以交给页面做“整页重载 + free plays left面恢复”。
+          if (!changed && this.lastMotionRatio > 0.02
+            && this.lastFrameAt && now - this.lastFrameAt < 500
+            && this.lastLmChangeAt && now - this.lastLmChangeAt > 2500
+            && now - this.lastStaleAt > 15000) {
+            this.lastStaleAt = now;
+            this.onStale?.('Keypoints stuck (image moves, keypoints do not)');
+          }
+        }
+      } catch (e) {
+        this.errStreak++;
+        const msg = (e && (e.message || String(e))) || 'unknown';
+        if (this.errStreak === 1) {
+          console.warn('[vision] detection error: ', msg);
+          this.onStatus('Vision error: ' + msg.slice(0, 80));
+          this.onErrorDetail?.(msg);
+        }
+        // WebGL 上下文类错误：先自动等 GPU 恢复并重建一次；15s内再failed才提示用户
+        if (/activeTexture|webgl|gl_context|context lost/i.test(msg)) {
+          if (!this.glRecovering && nowMs() - this.lastGlRetry > 15000) {
+            this.lastGlRetry = nowMs();
+            this.reinitAfterGL();
+            return;
+          }
+          this.running = false;
+          this.onFatal?.(
+            'Browser WebGL context unavailable (' + msg + '). Common causes: GPU process crash, hardware acceleration off, or too many 3D/camera pages open.'
+            + 'Fix: close all tabs of this site → fully quit the browser → reopen (or use Chrome).',
+          );
+          return;
+        }
+        if (this.errStreak === 6) this.recover('Repeated inference errors: ' + msg.slice(0, 40));
+        return;
+      }
+
+      // 绘制/手势单独兜住，画布出错不应该触发模型重建
+      try {
+        const aspect = (v.videoWidth || 4) / (v.videoHeight || 3);
+        this.onPose(lm, now, aspect);
+      } catch (e) {
+        console.warn('[vision] gesture callback error: ', e && (e.message || e));
+      }
+      try { this.drawPose(lm); } catch { /* 画布异常不影响识别 */ }
+
+      // 之前认到过人、画面在正常更新却长时间认不到 → 多半是 VIDEO 跟踪器/推理上下文stuck，
+      // 别等 20s：2.5s就自动切 IMAGE 模式并重建；再不行就重on摄像头
+      if (lm) {
+        this.noPoseSince = 0;
+      } else if (this.hasSeenPose) {
+        if (!this.noPoseSince) this.noPoseSince = now;
+        if (now - this.noPoseSince > 2500 && now - this.lastRecoverAt > 8000) {
+          this.noPoseSince = 0;
+          if (!this.useImageMode) {
+            // 还在 VIDEO 跟踪模式：切到无状态的 IMAGE 模式再试
+            this.useImageMode = true;
+            this.recover('No person detected for 2.5s');
+          } else {
+            // 已是 IMAGE 模式仍认不到：只重on摄像头，避免重建模型导致 WebGL 上下文failed
+            this.recover('Camera image stuck (no person detected for 2.5s)');
+          }
+        }
+      }
+    };
+    requestAnimationFrame(tick);
+  }
+
+  drawPose(lm) {
+    const ctx = this.octx;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = this.overlay.width / dpr;
+    const H = this.overlay.height / dpr;
+    ctx.clearRect(0, 0, W, H);
+    if (!lm) return;
+
+    const vw = this.video.videoWidth || 4, vh = this.video.videoHeight || 3;
+    const s = Math.max(W / vw, H / vh); // object-fit: cover
+    const dx = (W - vw * s) / 2, dy = (H - vh * s) / 2;
+    const pt = (p) => ({ x: dx + p.x * vw * s, y: dy + p.y * vh * s });
+
+    ctx.lineCap = 'round';
+    ctx.shadowColor = 'rgba(34,211,238,.85)';
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = 'rgba(125,240,255,.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (const [a, b] of BONES) {
+      const pa = lm[a], pb = lm[b];
+      if ((pa.visibility ?? 0) < 0.4 || (pb.visibility ?? 0) < 0.4) continue;
+      const A = pt(pa), B = pt(pb);
+      ctx.moveTo(A.x, A.y);
+      ctx.lineTo(B.x, B.y);
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    const JOINTS = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+    for (const i of JOINTS) {
+      if ((lm[i].visibility ?? 0) < 0.4) continue;
+      const p = pt(lm[i]);
+      ctx.fillStyle = 'rgba(233,213,255,.95)';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, i === 15 || i === 16 ? 5.5 : 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  stop() {
+    this.running = false;
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.stream = null;
+    this.video.srcObject = null;
+  }
+}
+
+/* =========================================================================
+ * 6. 应用层：把逻辑 / 渲染 / 手势 / UI 接起来
+ * ========================================================================= */
+const dom = {
+  canvas: $('#game'),
+  next: $('#next'),
+  video: $('#cam'),
+  poseCanvas: $('#poseOverlay'),
+  gameOverlay: $('#overlay'),
+  gameCard: $('#overlayCard'),
+  camStatus: $('#camStatus'),
+  camEmpty: $('#camEmpty'),
+  visionDot: $('#visionDot'),
+  visionText: $('#visionText'),
+  gName: $('#gName'),
+  gBar: $('#gBar'),
+  gFlash: $('#gFlash'),
+  hudScore: $('#hudScore'),
+  hudLines: $('#hudLines'),
+  hudLevel: $('#hudLevel'),
+  hudCombo: $('#hudCombo'),
+  stageHint: $('#stageHint'),
+  toast: $('#toast'),
+};
+
+const params = new URLSearchParams(location.search);
+const state = {
+  demo: params.has('demo'),
+  sound: true,
+  busy: false,
+  calibrated: false,
+  lastHud: '',
+  actionCount: 0,
+  lastAction: '',
+  lastEngineAt: 0,
+  stallAt: 0,
+  pendingSnap: null,
+  pendingCalib: null,
+  softRestarting: false,
+  licensed: false,
+  trialUsed: 0,
+};
+
+const renderer = new Renderer(dom.canvas, dom.next);
+
+/* =========================================================================
+ * 授权（Activate码）：试玩 3 free plays left；输入有效Activate码后解锁无限畅玩
+ * - Activate码在本地校验：codes.json 里是Activate码的 SHA-256 哈希（不含明文）
+ * - 适合小规模售卖；要“一码一机 / 防转发”需要后端验证
+ * ========================================================================= */
+const BUY_URL = ''; // ← 你的购买链接（爱发电 / 面包多 / 微店 / 淘宝 / 微信小店商品页），留空则隐藏「购买」按钮
+const TRIAL_GAMES = 3; // 未Activate可免费试玩的局数
+const LICENSE_STORE = 'mt-license';
+const TRIAL_STORE = 'mt-trial-used';
+let licenseHashes = null;
+
+function normCode(s) {
+  return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+// 纯 JS SHA-256（不依赖 crypto.subtle，局域网 http 也能用）
+function sha256Hex(input) {
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const bytes = [];
+  const s = unescape(encodeURIComponent(input));
+  for (let i = 0; i < s.length; i++) bytes.push(s.charCodeAt(i));
+  const bitLen = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  bytes.push(0, 0, 0, 0, (bitLen >>> 24) & 255, (bitLen >>> 16) & 255, (bitLen >>> 8) & 255, bitLen & 255);
+  const rotr = (x, n) => ((x >>> n) | (x << (32 - n))) >>> 0;
+  for (let off = 0; off < bytes.length; off += 64) {
+    const w = new Array(64);
+    for (let i = 0; i < 16; i++) {
+      w[i] = ((bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3]) >>> 0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+      const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let i = 0; i < 64; i++) {
+      const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map((x) => x.toString(16).padStart(8, '0')).join('');
+}
+async function loadLicenseHashes() {
+  if (Array.isArray(licenseHashes)) return licenseHashes;
+  try {
+    const res = await fetch('./codes.json', { cache: 'no-store' });
+    if (res.ok) licenseHashes = await res.json();
+  } catch { /* ignore */ }
+  if (!Array.isArray(licenseHashes)) licenseHashes = [];
+  return licenseHashes;
+}
+function isCodeValid(code) {
+  if (!Array.isArray(licenseHashes)) return false;
+  return licenseHashes.includes(sha256Hex('MT:' + normCode(code)));
+}
+function trialLeft() {
+  return state.licensed ? Infinity : Math.max(0, TRIAL_GAMES - state.trialUsed);
+}
+function restoreLicense() {
+  try {
+    const saved = localStorage.getItem(LICENSE_STORE);
+    if (saved && isCodeValid(saved)) state.licensed = true;
+  } catch { /* ignore */ }
+  try {
+    state.trialUsed = Number(localStorage.getItem(TRIAL_STORE) || 0) || 0;
+  } catch { state.trialUsed = 0; }
+  if (state.licensed) state.trialUsed = 0;
+}
+async function activateCode(code) {
+  await loadLicenseHashes();
+  if (!isCodeValid(code)) return false;
+  state.licensed = true;
+  state.trialUsed = 0;
+  try {
+    localStorage.setItem(LICENSE_STORE, normCode(code));
+    localStorage.removeItem(TRIAL_STORE);
+  } catch { /* ignore */ }
+  return true;
+}
+function showActivate() {
+  showOverlay(`
+    <h2>Enter activation code</h2>
+    <p>After purchase you’ll get an <code>MT-XXXX-XXXX-XXXX</code> activation code — enter it to unlock unlimited play.</p>
+    <p><input id="actInput" inputmode="text" autocomplete="off" spellcheck="false" placeholder="MT-XXXX-XXXX-XXXX"
+      style="width:min(320px,78vw);padding:11px 13px;border-radius:10px;border:1px solid var(--line);background:rgba(5,7,16,.8);color:var(--txt);font:600 16px ui-monospace,Consolas,monospace;text-align:center;letter-spacing:2px;text-transform:uppercase"></p>
+    <div class="row">
+      <button class="btn primary" id="btnActOk">Activate</button>
+      ${BUY_URL ? '<button class="btn" id="btnActBuy">Buy now</button>' : ''}
+      <button class="btn ghost" id="btnActClose">Close</button>
+    </div>
+    <p id="actMsg" style="min-height:20px;color:#ffb4c0;margin:8px 0 0;font-size:13px"></p>`);
+  const input = $('#actInput', dom.gameCard);
+  const msg = $('#actMsg', dom.gameCard);
+  const doAct = async () => {
+    msg.textContent = '';
+    const ok = await activateCode(input.value);
+    if (ok) {
+      toast('Activated — unlimited play unlocked', 3200);
+      startPanel();
+    } else {
+      msg.textContent = 'Invalid code — check for typos (letter O/I vs digit 0/1).';
+      try { input.select(); } catch { /* ignore */ }
+    }
+  };
+  $('#btnActOk', dom.gameCard).onclick = doAct;
+  input.onkeydown = (e) => { if (e.key === 'Enter') doAct(); };
+  const bBuy = $('#btnActBuy', dom.gameCard);
+  if (bBuy) bBuy.onclick = () => window.open(BUY_URL, '_blank');
+  $('#btnActClose', dom.gameCard).onclick = () => { if (game.started) hideOverlay(); else startPanel(); };
+  setTimeout(() => { try { input.focus(); } catch { /* ignore */ } }, 60);
+}
+function paywallPanel(headline, sub) {
+  showOverlay(`
+    <h2>${headline}</h2>
+    <p>${sub}</p>
+    <div class="row">
+      <button class="btn primary" id="btnActivate">Enter activation code</button>
+      ${BUY_URL ? '<button class="btn" id="btnBuy">Buy activation code</button>' : ''}
+      <button class="btn ghost" id="btnBackStart">Back to start</button>
+    </div>`);
+  $('#btnActivate', dom.gameCard).onclick = showActivate;
+  const bb = $('#btnBuy', dom.gameCard);
+  if (bb) bb.onclick = () => window.open(BUY_URL, '_blank');
+  $('#btnBackStart', dom.gameCard).onclick = () => { game.started = false; startPanel(); };
+}
+
+let toastTimer = 0;
+function toast(msg, ms = 2600) {
+  dom.toast.textContent = msg;
+  dom.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => dom.toast.classList.remove('show'), ms);
+}
+
+function setVision(level, text) {
+  dom.visionDot.className = 'dot ' + (level === 'ok' ? 'on' : level === 'err' ? 'err' : level === 'busy' ? 'busy' : '');
+  dom.visionText.textContent = text;
+  dom.camStatus.textContent = text;
+  // 摄像头出画时隐藏占位图；其余情况（未on启、演示、加载failed）显示对应引导
+  dom.camEmpty.hidden = level === 'ok';
+}
+
+/* ---------- 音效（WebAudio，无外部资源） ---------- */
+const sfx = (() => {
+  let ctx = null;
+  const ensure = () => {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  };
+  const blip = (freq, dur = 0.07, type = 'square', gain = 0.035, slideTo = null, when = 0) => {
+    if (!state.sound) return;
+    try {
+      const ac = ensure();
+      const t = ac.currentTime + when;
+      const osc = ac.createOscillator();
+      const g = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+      g.gain.setValueAtTime(gain, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g).connect(ac.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    } catch { /* audio optional */ }
+  };
+
+  /* ---------- 背景音乐：Korobeiniki（Game Boy 版俄罗斯方块主题曲） ----------
+   * 方波单声道，和当年的掌机一样；时值单位 = 十六分音符（4 = 四分音符）。 */
+  const NOTE = {
+    C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.0, A4: 440.0, B4: 493.88,
+    C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.0, B5: 987.77,
+  };
+  const MELODY = [
+    ['E5', 4], ['B4', 2], ['C5', 2], ['D5', 4], ['C5', 2], ['B4', 2],
+    ['A4', 4], ['A4', 2], ['C5', 2], ['E5', 4], ['D5', 2], ['C5', 2],
+    ['B4', 6], ['C5', 2], ['D5', 4], ['E5', 4],
+    ['C5', 4], ['A4', 4], ['A4', 4], ['R', 4],
+    ['D5', 6], ['F5', 2], ['A5', 4], ['G5', 2], ['F5', 2],
+    ['E5', 6], ['C5', 2], ['E5', 4], ['D5', 2], ['C5', 2],
+    ['B4', 4], ['B4', 2], ['C5', 2], ['D5', 4], ['E5', 4],
+    ['C5', 4], ['A4', 4], ['A4', 4], ['R', 4],
+  ];
+  const UNIT = 0.105; // 约 143 BPM
+  let musicOn = false, musicTimer = 0, nextAt = 0, noteIdx = 0, musicMaster = null;
+  const master = (ac) => {
+    if (!musicMaster) {
+      musicMaster = ac.createGain();
+      musicMaster.gain.value = 0.42;
+      musicMaster.connect(ac.destination);
+    }
+    return musicMaster;
+  };
+  const musicTick = () => {
+    if (!musicOn || !state.sound) return;
+    try {
+      const ac = ensure();
+      const out = master(ac);
+      if (nextAt < ac.currentTime) nextAt = ac.currentTime + 0.06;
+      while (nextAt < ac.currentTime + 0.9) {
+        const [n, len] = MELODY[noteIdx];
+        const dur = len * UNIT;
+        if (n !== 'R' && NOTE[n]) {
+          const osc = ac.createOscillator();
+          const g = ac.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(NOTE[n], nextAt);
+          g.gain.setValueAtTime(0.0001, nextAt);
+          g.gain.exponentialRampToValueAtTime(0.05, nextAt + 0.012);
+          g.gain.setValueAtTime(0.045, nextAt + Math.max(0.02, dur * 0.7));
+          g.gain.exponentialRampToValueAtTime(0.0001, nextAt + dur * 0.96);
+          osc.connect(g).connect(out);
+          osc.start(nextAt);
+          osc.stop(nextAt + dur);
+        }
+        nextAt += dur;
+        noteIdx = (noteIdx + 1) % MELODY.length;
+      }
+    } catch { /* audio optional */ }
+  };
+  const music = {
+    start() {
+      if (!state.sound || musicOn) return;
+      musicOn = true;
+      try { ensure(); } catch { /* ignore */ }
+      musicTick();
+      musicTimer = setInterval(musicTick, 200);
+    },
+    stop() { musicOn = false; clearInterval(musicTimer); musicTimer = 0; },
+    reset() { noteIdx = 0; nextAt = 0; },
+    get on() { return musicOn; },
+  };
+
+  return {
+    unlock: () => { try { ensure(); } catch { /* ignore */ } },
+    music,
+    move: () => blip(190, 0.05, 'square', 0.045),
+    // 快速移动（身体Shift直接到边 / 一次跳多格）：和单格移动明显不同的“嗖”声
+    slide: (steps = 2) => {
+      blip(260, 0.07, 'square', 0.06, 720);
+      blip(520, 0.05, 'triangle', 0.05, 980, 0.055);
+      if (steps >= 4) blip(780, 0.06, 'triangle', 0.045, 1200, 0.11);
+    },
+    rotate: () => blip(430, 0.07, 'triangle', 0.05),
+    drop: () => blip(120, 0.16, 'sawtooth', 0.08, 55),
+    clear: (n) => {
+      // 先来一记Low音“咚”，再按消除行数给不同长度/音High的上行音阶
+      blip(120, 0.16, 'sine', 0.085, 60);
+      const seq = n >= 4 ? [784, 988, 1175, 1568, 2093]
+        : n === 3 ? [659, 880, 1175, 1568]
+        : n === 2 ? [659, 880, 1175]
+        : [880, 1175];
+      const step = n >= 4 ? 0.085 : 0.075;
+      seq.forEach((f, i) => blip(f, 0.13, 'square', 0.09, null, i * step));
+      if (n >= 4) blip(1568, 0.4, 'square', 0.075, null, seq.length * step + 0.06); // Tetris 收尾
+    },
+    // 每 10 行（等级 +1）：独立的上扬提示音
+    levelUp: () => {
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => blip(f, 0.1, 'square', 0.07, null, i * 0.075));
+    },
+    // 语音播报（每消满 10 行）：浏览器自带 TTS，Medium文优先
+    say: (text) => {
+      if (!state.sound) return;
+      try {
+        const synth = window.speechSynthesis;
+        if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'en-US';
+        u.rate = 1.05;
+        u.pitch = 1.1;
+        u.volume = 1;
+        const voices = synth.getVoices() || [];
+        const zh = voices.find((v) => /^en/i.test(v.lang)) || voices.find((v) => /Chinese|Medium文/i.test(v.name || ''));
+        if (zh) u.voice = zh;
+        synth.cancel();
+        synth.speak(u);
+      } catch { /* speech optional */ }
+    },
+    over: () => {
+      music.stop();
+      try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+      blip(300, 0.3, 'sawtooth', 0.07, 70);
+      setTimeout(() => blip(180, 0.5, 'sawtooth', 0.07, 50), 180);
+    },
+    ui: () => blip(660, 0.06, 'sine', 0.04),
+  };
+})();
+
+/* ---------- 游戏事件 ---------- */
+const game = new Tetris((e) => {
+  switch (e.type) {
+    case 'move': if (e.steps && e.steps > 1) sfx.slide(e.steps); else sfx.move(); break;
+    case 'rotate': sfx.rotate(); break;
+    case 'harddrop': sfx.drop(); break;
+    case 'clear': sfx.clear(e.count); break;
+    case 'milestone': sfx.levelUp(); sfx.say(`${e.lines} lines cleared`); break;
+    case 'over': sfx.over(); onGameOver(); break;
+    case 'pause':
+      if (e.paused) { sfx.music.stop(); try { window.speechSynthesis?.cancel(); } catch { /* ignore */ } } else sfx.music.start();
+      toast(e.paused ? 'Paused · raise both arms again or press P' : 'Resume');
+      break;
+  }
+});
+
+/* ---------- 手势引擎 ---------- */
+const engine = new GestureEngine({
+  // 默认：上半身组合模式；?hands=1 纯双手；?body=1 旧的身体判定
+  handMode: params.get('hands') === '1',
+  comboMode: params.get('hands') !== '1' && params.get('body') !== '1',
+  upperOnly: params.get('body') !== '1',
+  onAction: (name) => {
+    state.actionCount = (state.actionCount || 0) + 1;
+    state.lastAction = name;
+    if (state.demo || state.calibrated) act(name);
+  },
+  onState: (s) => {
+    state.lastEngineAt = nowMs();
+    dom.gName.textContent = s.label;
+    dom.gBar.style.width = `${Math.round(clamp(s.intensity, 0, 1) * 100)}%`;
+  },
+  onCalibrated: () => {
+    state.calibrated = true;
+    dom.gName.textContent = 'Calibrated';
+    camBeacon('calibrated');
+    toast(engine.upperOnly
+      ? 'Calibrated (upper-body mode: shift shoulders to move, squat = torso drop)'
+      : 'Calibrated — control it with your body!');
+    sfx.ui();
+  },
+});
+
+function act(name) {
+  if (!game.started || game.over) return;
+  switch (name) {
+    case 'left': if (game.move(-1)) flashAction('←'); break;
+    case 'right': if (game.move(1)) flashAction('→'); break;
+    case 'edgeLeft': {
+      const n = game.moveToWall(-1);
+      if (n) flashAction('⇤', '#7df9ff');
+      break;
+    }
+    case 'edgeRight': {
+      const n = game.moveToWall(1);
+      if (n) flashAction('⇥', '#7df9ff');
+      break;
+    }
+    case 'rotateCW': if (game.rotate(1)) flashAction('⟳'); break;
+    case 'rotateCCW': if (game.rotate(-1)) flashAction('⟲'); break;
+    case 'down': game.softDrop(); break;
+    case 'drop': flashAction('⤓', '#fbbf24'); game.hardDrop(); break;
+    case 'pause': togglePause(); break;
+  }
+}
+
+/** 每次生效的动作都在摄像头面板Right上角闪一下，让“这一格/这一转”有明确反馈 */
+let flashTimer = 0;
+function flashAction(text, color = '#7df9ff') {
+  dom.gFlash.textContent = text;
+  dom.gFlash.style.color = color;
+  dom.gFlash.classList.add('show');
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => dom.gFlash.classList.remove('show'), 420);
+}
+
+/* ---------- 摄像头 ---------- */
+const vision = new MotionVision({
+  video: dom.video,
+  overlay: dom.poseCanvas,
+  onPose: (lm, ts, aspect) => {
+    if (state.demo) return;
+    engine.update(lm, ts, aspect);
+  },
+  onStatus: (msg) => {
+    state.lastEngineAt = nowMs();
+    const level = /failed|unreachable|fail|error|denied|not allowed|unreachable/i.test(msg) ? 'err'
+      : /ready|ready/i.test(msg) ? 'ok' : 'busy';
+    setVision(level, msg);
+    if (msg.startsWith('Loading recognition model') || msg === 'Recognition ready'
+      || msg.startsWith('Recognition interrupted') || msg.startsWith('Recognition restored') || msg.startsWith('Recognition reconnect')
+      || msg.startsWith('wake') || msg.startsWith('Graphics context')
+      || /^(Loading recognition|Recognition |Wake|Graphics context)/i.test(msg)) {
+      camBeacon('stage', 's=' + encodeURIComponent(msg));
+    }
+  },
+  onErrorDetail: (m) => camBeacon('detect', 'm=' + encodeURIComponent(String(m).slice(0, 140))),
+  onFatal: (msg) => {
+    setVision('err', msg);
+    camBeacon('fatal', 'm=' + encodeURIComponent(msg));
+    try { vision.stop(); } catch { /* ignore */ }
+    startPanel(msg);
+  },
+  // 画面在动、off键点却stuck：在这台机器上重建模型会failed，所以自动整页重载并恢复局面
+  onStale: (reason) => autoSoftRestart(reason),
+});
+
+/** 当前浏览器的 GPU 诊断页地址 */
+function gpuUrl() {
+  return navigator.userAgent.includes('Edg/') ? 'edge://gpu' : 'chrome://gpu';
+}
+
+/** 摄像头/模型错误 → 人话 */
+function describeError(err) {
+  const name = err?.name || '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Camera permission denied. Click the camera/lock icon at the left of the address bar → Camera → Allow, then reload. If there is no Allow option, open chrome://settings/content/camera, remove the 127.0.0.1 entry and reload.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') {
+    return 'The camera is in use by another page/app: close other camera tabs, meetings or camera apps, then refresh.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
+    return 'No camera available (or resolution unsupported)';
+  }
+  return err?.message || String(err);
+}
+
+async function ensureCamera() {
+  if (vision.running) return true;
+  setVision('busy', 'Requesting camera permission…');
+  try {
+    await vision.start();
+    setVision('ok', engine.handMode ? 'Recognition ready (hands mode) · stand still to calibrate' : (engine.upperOnly ? 'Recognition ready (upper-body) · stand still to calibrate' : 'Recognition ready · stand naturally to calibrate'));
+    if (state.pendingCalib && state.pendingCalib.shY != null && state.pendingCalib.scale > 0) {
+      // 自动恢复：沿用重载前的Calibrate基线，不用再站 1.5s
+      engine.calib = { active: false, done: true, samples: [], progress: 1, base: state.pendingCalib };
+      engine.comboState.ready = false;
+      engine.ready = false;
+      state.pendingCalib = null;
+      state.calibrated = true;
+      dom.gName.textContent = 'Recognition restored';
+      camBeacon('calibrated');
+    } else {
+      engine.requestCalibration();
+      state.calibrated = false;
+      camBeacon('ready', `w=${dom.video.videoWidth}&h=${dom.video.videoHeight}`);
+      toast('Camera on — calibrating (~1.5s)', 3200);
+    }
+    return true;
+  } catch (err) {
+    console.error(err);
+    let extra = '';
+    try {
+      const st = (await navigator.permissions.query({ name: 'camera' })).state;
+      if (st === 'denied') extra = ' (this page’s camera permission is currently set to Block)';
+      else if (st === 'prompt') extra = ' (a permission prompt should appear — tap Allow)';
+    } catch { /* ignore */ }
+    const msg = describeError(err) + extra;
+    setVision('err', 'Failed to start: ' + msg);
+    camBeacon('error', 'name=' + encodeURIComponent(err?.name || '') + '&msg=' + encodeURIComponent(msg));
+    toast('Failed to start: ' + msg, 9000);
+    // failed时回到on始面板，并把原因写在面板里，避免一闪而过的 toast
+    startPanel(msg);
+    return false;
+  }
+}
+
+/** 本地排障用：把摄像头/识别状态打到同源Log（只发状态，不发画面） */
+function camBeacon(state, extra = '') {
+  if (state !== 'diag') pushLog('beacon', [state, extra]);
+  try { fetch(`./__camlog?state=${encodeURIComponent(state)}&${extra}`, { mode: 'no-cors', cache: 'no-store' }); } catch { /* ignore */ }
+}
+
+/* ---------- 演示驱动（无摄像头） ---------- */
+class DemoDriver {
+  constructor(fire) { this.fire = fire; this.timer = null; }
+  start() {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      const r = Math.random();
+      if (r < 0.40) this.fire(Math.random() < 0.5 ? 'left' : 'right');
+      else if (r < 0.62) this.fire(Math.random() < 0.5 ? 'rotateCW' : 'rotateCCW');
+      else if (r < 0.74) this.fire('down');
+      else if (r < 0.88) this.fire('drop');
+      else this.fire('rotateCW');
+    }, 430);
+  }
+  stop() { clearInterval(this.timer); this.timer = null; }
+}
+const demoDriver = new DemoDriver((a) => act(a));
+
+/* ---------- 覆盖层 / 流程 ---------- */
+function showOverlay(html) {
+  dom.gameCard.innerHTML = html;
+  dom.gameOverlay.hidden = false;
+}
+function hideOverlay() {
+  dom.gameOverlay.hidden = true;
+  dom.gameCard.innerHTML = '';
+}
+
+function startPanel(errorMsg) {
+  const title = errorMsg ? 'Failed to start' : 'Play with your body';
+  const body = errorMsg
+    ? `<span style="color:#ffb4c0">${escapeHtml(errorMsg)}</span><br><br>Fix it, then tap Retry — or try the demo first.`
+    : `Move your body sideways = slide to the edge; extend one arm = move 1 cell;<br>raise one arm = rotate; squat = hard drop.<br>No controller — just a camera.`;
+  const blocked = !errorMsg && !state.licensed && state.trialUsed >= TRIAL_GAMES;
+  const left = trialLeft();
+  const licenseNote = errorMsg ? ''
+    : state.licensed
+      ? '<p style="color:#7ef0a2;font-size:12px;margin:0 0 12px">✓ Activated · unlimited play</p>'
+      : `<p style="font-size:12px;color:var(--muted);margin:0 0 12px">Trial: ${left} free plays left</p>`;
+  showOverlay(`
+    <h2>${title}</h2>
+    <p>${body}</p>
+    ${licenseNote}
+    <div class="row">
+      ${blocked
+        ? '<button class="btn primary" id="btnActivate">Enter activation code</button>'
+        : `<button class="btn primary" id="btnStart">${errorMsg ? 'Retry' : 'Start camera · Play'}</button>`}
+      ${errorMsg ? '<button class="btn" id="btnReloadPage">Reload page</button>' : ''}
+      ${(!errorMsg && !blocked && !state.licensed) ? '<button class="btn" id="btnActivate">Already bought? Enter code</button>' : ''}
+      ${(!errorMsg && !state.licensed && BUY_URL) ? '<button class="btn" id="btnBuy">Buy activation code</button>' : ''}
+      <button class="btn ghost" id="btnDemo">Demo (no camera)</button>
+    </div>`);
+  const bStart = $('#btnStart', dom.gameCard);
+  if (bStart) bStart.onclick = () => begin(false);
+  const bReload = $('#btnReloadPage', dom.gameCard);
+  if (bReload) bReload.onclick = () => location.reload();
+  const bAct = $('#btnActivate', dom.gameCard);
+  if (bAct) bAct.onclick = showActivate;
+  const bBuy = $('#btnBuy', dom.gameCard);
+  if (bBuy) bBuy.onclick = () => window.open(BUY_URL, '_blank');
+  $('#btnDemo', dom.gameCard).onclick = () => begin(true);
+}
+
+function onGameOver() {
+  const acc = game.stats.moves + game.stats.rotations + game.stats.drops;
+  if (!state.licensed && !state.demo) {
+    state.trialUsed += 1;
+    try { localStorage.setItem(TRIAL_STORE, String(state.trialUsed)); } catch { /* ignore */ }
+  }
+  const left = trialLeft();
+  if (!state.licensed && !state.demo && left <= 0) {
+    paywallPanel('Trial over',
+      `Score <b style="color:#a5f3fc">${game.score}</b> · Lines ${game.lines} · Level ${game.level}<br>
+       You’ve used all ${TRIAL_GAMES} free trial games — enter an activation code to unlock unlimited play.`);
+    return;
+  }
+  showOverlay(`
+    <h2>GAME OVER</h2>
+    <p>Score <b style="color:#a5f3fc">${game.score}</b> · Lines ${game.lines} · Level ${game.level}<br>
+       Moves ${acc} · time ${(game.stats.time / 1000).toFixed(0)}s</p>
+    ${state.licensed ? '' : `<p style="font-size:12px;color:var(--muted)">Trial: ${left} free plays left</p>`}
+    <div class="row">
+      <button class="btn primary" id="btnAgain">Play again</button>
+      <button class="btn ghost" id="btnBack">Back to start</button>
+    </div>`);
+  $('#btnAgain', dom.gameCard).onclick = () => {
+    hideOverlay();
+    game.reset();
+    game.started = true;
+    sfx.unlock();
+    sfx.music.reset();
+    sfx.music.start();
+    engine.requestCalibration();
+    state.calibrated = false;
+  };
+  $('#btnBack', dom.gameCard).onclick = () => {
+    game.started = false;
+    sfx.music.stop();
+    demoDriver.stop();
+    startPanel();
+  };
+}
+
+const CAM_EMPTY_DEFAULT = `
+  <span class="ico">📷</span>
+  <span>Camera off</span>
+  <small>Tap “Start camera · Play” and allow camera access</small>`;
+const CAM_EMPTY_DEMO = `
+  <span class="ico">🤖</span>
+  <span>Demo mode running</span>
+  <small>No camera — moves are simulated</small>`;
+
+async function begin(demo) {
+  if (state.busy) return;
+  if (!demo && !state.licensed && state.trialUsed >= TRIAL_GAMES) {
+    paywallPanel('Trial over', `You’ve used all ${TRIAL_GAMES} free trial games — enter an activation code to unlock unlimited play.`);
+    return;
+  }
+  state.busy = true;
+  sfx.ui();
+  state.demo = demo;
+  dom.camEmpty.innerHTML = demo ? CAM_EMPTY_DEMO : CAM_EMPTY_DEFAULT;
+  hideOverlay();
+  setVision('busy', demo ? 'Demo mode (no camera)' : 'Preparing…');
+  dom.gName.textContent = demo ? 'Demo' : 'Waiting for a person…';
+
+  if (!demo) {
+    const ok = await ensureCamera();
+    if (!ok) { state.busy = false; return; }
+  } else {
+    demoDriver.start();
+  }
+
+  game.reset();
+  game.started = true;
+  state.busy = false;
+  sfx.unlock();
+  sfx.music.reset();
+  sfx.music.start();
+  // 自动恢复：把重载前保存的局面接上
+  if (state.pendingSnap) {
+    const snap = state.pendingSnap;
+    state.pendingSnap = null;
+    restoreSnapshot(snap);
+  }
+  toast(demo ? 'Demo mode: simulated input' : (state.restoredJustNow ? 'Recognition restarted — game restored' : 'Goal: don’t stack to the top. Stand still; move sideways'), 3400);
+  state.restoredJustNow = false;
+}
+
+/* ---------- 自动恢复（识别stuck → 整页重载，保留局面与Calibrate） ---------- */
+function saveResumeSnapshot() {
+  try {
+    if (!game.started || game.over || state.demo) return null;
+    const snap = {
+      board: game.board.map((row) => row.map((c) => (c || null))),
+      queue: game.queue.slice(),
+      bag: game.bag.slice(),
+      piece: game.piece ? {
+        type: game.piece.type,
+        matrix: game.piece.matrix.map((r) => r.slice()),
+        x: game.piece.x,
+        y: game.piece.y,
+      } : null,
+      score: game.score, lines: game.lines, level: game.level, combo: game.combo,
+      gravity: game.gravity,
+      stats: { ...game.stats },
+      calib: engine.calib && engine.calib.base ? engine.calib.base : null,
+    };
+    sessionStorage.setItem('mt-game', JSON.stringify(snap));
+    sessionStorage.setItem('mt-game-at', String(Date.now()));
+    return snap;
+  } catch { return null; }
+}
+
+function restoreSnapshot(s) {
+  try {
+    const emptyRow = () => Array(COLS).fill(null);
+    game.board = Array.isArray(s.board) && s.board.length === ROWS
+      ? s.board.map((row) => (Array.isArray(row) && row.length === COLS ? row.map((c) => c || null) : emptyRow()))
+      : Array.from({ length: ROWS }, emptyRow);
+    game.queue = Array.isArray(s.queue) ? s.queue.slice() : [];
+    game.bag = Array.isArray(s.bag) ? s.bag.slice() : [];
+    game.piece = s.piece ? {
+      type: s.piece.type,
+      matrix: s.piece.matrix.map((r) => r.slice()),
+      x: s.piece.x,
+      y: s.piece.y,
+    } : null;
+    game.score = Number.isFinite(s.score) ? s.score : 0;
+    game.lines = Number.isFinite(s.lines) ? s.lines : 0;
+    game.level = Number.isFinite(s.level) ? s.level : 1;
+    game.combo = Number.isFinite(s.combo) ? s.combo : 0;
+    game.gravity = Number.isFinite(s.gravity) ? s.gravity : 0;
+    if (s.stats) game.stats = { ...game.stats, ...s.stats };
+    game.over = false;
+    game.paused = false;
+    state.lastHud = '';
+    state.restoredJustNow = true;
+    if (!game.piece || !game.queue.length) { if (!game.piece) game.spawn(); else game.ensureQueue(4); }
+    // free plays left面已接上，存档可以删了
+    try {
+      sessionStorage.removeItem('mt-game');
+      sessionStorage.removeItem('mt-game-at');
+      state.softReloadPending = false;
+    } catch { /* ignore */ }
+  } catch (e) { console.warn('[restore] failed to restore state', e); }
+}
+
+function autoSoftRestart(reason = '') {
+  if (state.softRestarting) return;
+  state.softRestarting = true;
+  // 1 分钟内最多自动重载 3 次，避免无限循环
+  let hist = [];
+  try { hist = JSON.parse(sessionStorage.getItem('mt-soft-at') || '[]'); } catch { /* ignore */ }
+  const now = Date.now();
+  hist = (Array.isArray(hist) ? hist : []).filter((t) => now - t < 60000);
+  if (hist.length >= 3) {
+    const msg = 'Recognition keeps sticking (image moves but keypoints do not) — auto-recovery stopped. Tap Reload page or refresh.';
+    camBeacon('fatal', 'm=' + encodeURIComponent(msg));
+    try { vision.stop(); } catch { /* ignore */ }
+    startPanel(msg);
+    state.softRestarting = false;
+    return;
+  }
+  hist.push(now);
+  try { sessionStorage.setItem('mt-soft-at', JSON.stringify(hist)); } catch { /* ignore */ }
+  const snap = saveResumeSnapshot();
+  camBeacon('stage', 's=' + encodeURIComponent('Recognition stuck (' + reason + ') — auto-reloading page' + (snap ? ' (game saved)' : '')));
+  try { sessionStorage.setItem('mt-stale-changed', '1'); } catch { /* ignore */ }
+  location.reload();
+}
+
+/* ---------- HUD ---------- */
+function updateHud() {
+  const key = game.score + '|' + game.lines + '|' + game.level + '|' + game.combo;
+  if (key === state.lastHud) return;
+  state.lastHud = key;
+  dom.hudScore.textContent = game.score;
+  dom.hudLines.textContent = game.lines;
+  dom.hudLevel.textContent = game.level;
+  dom.hudCombo.textContent = game.combo > 1 ? 'x' + game.combo : game.combo;
+}
+
+function togglePause() {
+  if (!game.started || game.over) return;
+  const paused = game.togglePause();
+  dom.stageHint.style.opacity = paused ? '1' : '.85';
+}
+
+/* ---------- 键盘兜底（带 DAS/ARR 连发） ---------- */
+const KEY_MAP = {
+  ArrowLeft: 'left', a: 'left', A: 'left',
+  ArrowRight: 'right', d: 'right', D: 'right',
+  ArrowDown: 'down', s: 'down', S: 'down',
+  ArrowUp: 'rotateCW', w: 'rotateCW', W: 'rotateCW',
+  z: 'rotateCCW', Z: 'rotateCCW',
+  ' ': 'drop',
+};
+const presses = new Map();
+
+function fire(name) {
+  if (name === 'pause') { togglePause(); return; }
+  act(name);
+}
+
+addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return;
+  const key = e.key;
+  if (key === 'p' || key === 'P') { fire('pause'); e.preventDefault(); return; }
+  if (key === 'm' || key === 'M') { toggleSound(); return; }
+  if (key === 'k' || key === 'K') { engine.requestCalibration(); state.calibrated = false; toast('Re-calibrating…'); return; }
+  if (key === 'h' || key === 'H') { showHelp(); return; }
+  if (key === 'Enter' && !game.started) { begin(state.demo); return; }
+  const name = KEY_MAP[key];
+  if (!name) return;
+  e.preventDefault();
+  if (e.repeat) return;
+  if (name === 'drop') { fire('drop'); return; }
+  fire(name);
+  if (name === 'left' || name === 'right' || name === 'down') {
+    presses.set(key, { dir: name, next: nowMs() + 165 });
+  }
+});
+addEventListener('keyup', (e) => { presses.delete(e.key); });
+addEventListener('blur', () => presses.clear());
+
+function tickKeys(now) {
+  for (const [key, p] of presses) {
+    if (now >= p.next) {
+      p.next = now + 62;
+      act(p.dir);
+    }
+  }
+}
+
+/* ---------- 主循环 ---------- */
+const debugEl = params.has('debug') ? $('#debug') : null;
+let debugFrames = 0;
+let prevTs = nowMs();
+let lastDiagAt = 0;
+
+function frame(now) {
+  const dt = Math.min(64, now - prevTs);
+  prevTs = now;
+  game.update(dt);
+  renderer.draw(game, dt);
+  updateHud();
+  tickKeys(now);
+  // 识别看门狗：摄像头在跑，但超过 5s没有任何新的引擎状态（识别循环已停/stuck）
+  // 就自动做一次完整重连（重建模型 + 重on摄像头），10s内不重复触发
+  if (vision.running && !vision.recovering
+    && state.lastEngineAt && now - state.lastEngineAt > 5000
+    && now - (state.stallAt || 0) > 10000) {
+    state.stallAt = now;
+    vision.recover('Recognition stalled (stuck)');
+  }
+  // 诊断用：每 3s把Shift量/Calibrate状态打到本地Log（只在运行时）
+  if (vision.running && now - lastDiagAt > 3000) {
+    lastDiagAt = now;
+    const c = engine.comboState || {};
+    camBeacon(
+      'diag',
+      `shift=${(engine.lastShift || 0).toFixed(2)}&max=${(engine.maxShift || 0).toFixed(2)}`
+      + `&cal=${state.calibrated ? 1 : 0}&g=${encodeURIComponent(dom.gName.textContent || '')}`
+      + `&st=${game.started ? 1 : 0}&ov=${game.over ? 1 : 0}&pa=${game.paused ? 1 : 0}`
+      + `&act=${state.actionCount || 0}&la=${encodeURIComponent(state.lastAction || '')}`
+      + `&body=${c.body ? 1 : 0}${c.hand ? 1 : 0}${c.rot ? 1 : 0}${c.drop ? 1 : 0}`
+      + `&ready=${c.ready ? 1 : 0}`
+      + `&fr=${vision.lastFrameAt ? Math.round(nowMs() - vision.lastFrameAt) : -1}`
+      + `&al=${c.armLMode || ''}&ar=${c.armRMode || ''}`
+      + `&po=${vision.lastPoseAt ? Math.round(nowMs() - vision.lastPoseAt) : -1}`
+      + `&dl=${vision.lastDetect ? Math.round(now - vision.lastDetect) : -1}`
+      + `&rc=${vision.recoverCount || 0}&rr=${encodeURIComponent(vision.lastRecoverReason || '')}`
+      + `&ls=${vision.lastLmChangeAt ? Math.round(nowMs() - vision.lastLmChangeAt) : -1}`,
+    );
+  }
+  if (debugEl && ++debugFrames % 10 === 1) {
+    const filled = game.board.reduce((n, row) => n + row.filter(Boolean).length, 0);
+    debugEl.textContent = JSON.stringify({
+      started: game.started, over: game.over, paused: game.paused,
+      score: game.score, filled,
+      overlayHidden: dom.gameOverlay.hidden,
+      calibrated: state.calibrated,
+      shift: engine.lastShift ? +engine.lastShift.toFixed(2) : 0,
+      maxShift: engine.maxShift ? +engine.maxShift.toFixed(2) : 0,
+      gesture: dom.gName.textContent,
+      vision: {
+        running: vision.running,
+        poseAge: vision.lastPoseAt ? Math.round(nowMs() - vision.lastPoseAt) : -1,
+        errStreak: vision.errStreak,
+        recovering: vision.recovering,
+      },
+      canvas: { w: renderer.w, h: renderer.h, cell: renderer.cell, ox: renderer.ox, oy: renderer.oy },
+      piece: game.piece && { type: game.piece.type, x: game.piece.x, y: game.piece.y },
+    });
+    document.title = `dsh ${game.score} ${filled}`;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ---------- 按钮 ---------- */
+function toggleSound() {
+  state.sound = !state.sound;
+  $('#btnSound').textContent = 'Sound ' + (state.sound ? 'on' : 'off');
+  if (state.sound) {
+    sfx.unlock();
+    sfx.ui();
+    if (game.started && !game.over && !game.paused) sfx.music.start();
+  } else {
+    sfx.music.stop();
+    try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+  }
+}
+$('#btnSound').onclick = toggleSound;
+
+$('#btnCalibrate').onclick = () => {
+  if (state.demo) { toast('No calibration in demo mode'); return; }
+  if (!vision.running) { ensureCamera(); return; }
+  // 摄像头on着但已经很久没识别到人 → 先尝试重连识别
+  if (nowMs() - vision.lastPoseAt > 5000) {
+    toast('Recognition seems interrupted — reconnecting…');
+    vision.recover('manual reconnect');
+    state.calibrated = false;
+    engine.requestCalibration();
+    return;
+  }
+  engine.requestCalibration();
+  state.calibrated = false;
+  toast('Re-calibrating: stand naturally for ~1.5s');
+};
+$('#btnHelp').onclick = () => showHelp();
+$('#btnLog').onclick = () => showLog();
+$('#btnPause').onclick = () => togglePause();
+$('#btnRestart').onclick = () => {
+  game.reset();
+  game.started = true;
+  hideOverlay();
+  sfx.unlock();
+  sfx.music.reset();
+  sfx.music.start();
+  engine.requestCalibration();
+  state.calibrated = false;
+};
+$('#btnDemo2').onclick = () => begin(true);
+$('#btnRepeat').onclick = () => {
+  engine.repeat = !engine.repeat;
+  $('#btnRepeat').textContent = 'Repeat ' + (engine.repeat ? 'on' : 'off');
+  $('#btnRepeat').classList.toggle('primary', engine.repeat);
+  toast(engine.repeat
+    ? 'Repeat ON: keep leaning to move continuously (fast, hard to stop precisely)'
+    : 'Back to single step: one lean = 1 cell; stand up to re-arm', 3000);
+};
+
+/* 灵敏度预设：影响“Shift多远算一步”“举多High算举手” */
+const SENS = [
+  { name: 'Low', shiftEnter: 0.22, shiftExit: 0.12, shiftFar: 0.52, armUp: 0.60 },
+  { name: 'Medium', shiftEnter: 0.15, shiftExit: 0.09, shiftFar: 0.45, armUp: 0.50 },
+  { name: 'High', shiftEnter: 0.10, shiftExit: 0.06, shiftFar: 0.40, armUp: 0.42 },
+];
+let sensIdx = 2;
+function applySens(i) {
+  sensIdx = (i + SENS.length) % SENS.length;
+  const s = SENS[sensIdx];
+  engine.th.shiftEnter = s.shiftEnter;
+  engine.th.shiftExit = s.shiftExit;
+  engine.th.shiftFar = s.shiftFar;
+  engine.th.armUp = s.armUp;
+  $('#btnSens').textContent = 'Sensitivity ' + s.name;
+}
+$('#btnSens').onclick = () => {
+  applySens(sensIdx + 1);
+  const s = SENS[sensIdx];
+  toast(`Sensitivity: ${s.name} | shift ${s.shiftEnter} sw = 1 cell, ${s.shiftFar} = edge`, 3000);
+};
+applySens(2); // 默认「High」：0.10 肩宽移一格、0.40 到边
+if (engine.handMode) {
+  // 双手模式下连发/灵敏度（身体判定用）不适用
+  for (const id of ['btnRepeat', 'btnSens']) {
+    const b = document.getElementById(id);
+    if (b) { b.disabled = true; b.title = 'Not applicable in hands mode (use ?body=1 for body tracking)'; }
+  }
+}
+$('#btnStart').onclick = () => begin(false);
+$('#btnDemo').onclick = () => begin(true);
+$('#btnFull').onclick = () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  else document.exitFullscreen?.();
+};
+
+function showLog() {
+  const age = (t) => (t ? Math.round(nowMs() - t) + 'ms' : '-');
+  const env = [
+    `Time: ${new Date().toLocaleString()}`,
+    `Page: ${location.href}`,
+    `Browser: ${navigator.userAgent}`,
+    `Vision: running=${vision.running} recovering=${vision.recovering} imageMode=${vision.useImageMode}`,
+    `Vision timing: frame age=${age(vision.lastFrameAt)} pose age=${age(vision.lastPoseAt)} detect age=${age(vision.lastDetect)} recoveries=${vision.recoverCount || 0} reason=${vision.lastRecoverReason || '-'}`,
+    `Engine: calibrated=${state.calibrated} actions=${state.actionCount} last action=${state.lastAction || '-'}`,
+    `Game: started=${game.started} over=${game.over} paused=${game.paused} score=${game.score}`,
+  ].join('\n');
+  const text = env + '\n\n' + (LOGS.slice(-300).join('\n') || '(no log yet)');
+  showOverlay(`
+    <h2>Runtime log</h2>
+    <pre id="logPre" style="text-align:left;max-height:46vh;overflow:auto;white-space:pre-wrap;font-size:11px;line-height:1.45;background:#0b1020;border-radius:10px;padding:10px;user-select:text">${escapeHtml(text)}</pre>
+    <div class="row">
+      <button class="btn primary" id="btnLogDownload">Download log</button>
+      <button class="btn" id="btnLogReload">Refresh</button>
+      <button class="btn" id="btnCloseLog">Close</button>
+    </div>`);
+  $('#btnLogDownload', dom.gameCard).onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    a.download = 'motion-tetris-log.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  $('#btnLogReload', dom.gameCard).onclick = () => showLog();
+  $('#btnCloseLog', dom.gameCard).onclick = () => {
+    if (game.started) hideOverlay(); else startPanel();
+  };
+}
+
+function showHelp() {
+  showOverlay(`
+    <h2>How to play &amp; gestures</h2>
+    <p style="text-align:left">
+      <b>Edge</b>: move your body sideways (shoulders >0.35 shoulder-widths from the calibrated stance) → the piece slides <b>to the edge</b>; return to center to re-arm<br>
+      <b>1 cell</b>: extend one arm sideways (wrist >0.85 shoulder-widths from shoulder center, near shoulder height) → move 1 cell left/right; retract the arm to re-arm<br>
+      <b>Rotate</b>: raise one hand (wrist >0.45 shoulder-widths above shoulders) → left = counter-clockwise, right = clockwise; lower the hand to re-arm<br>
+      <b>Hard drop</b>: squat / drop shoulders >0.22 shoulder-widths → hard drop; stand up to re-arm<br>
+      <b>Setup</b>: stand in the center, 1.2–2 m from the camera, hands in frame<br>
+      <b>Fallback</b>: arrow keys / WASD always work; <code>?hands=1</code> hands-only mode, <code>?body=1</code> legacy full-body mode
+    </p>
+    <div class="row"><button class="btn primary" id="btnCloseHelp">Got it</button></div>`);
+  $('#btnCloseHelp', dom.gameCard).onclick = () => {
+    if (game.started) hideOverlay(); else startPanel();
+  };
+}
+
+/* ---------- 启动 ---------- */
+setVision('', 'Camera off');
+engine.reset(true);
+// 授权状态：读取 codes.json 的哈希表，恢复已Activate / 剩余试玩局数；如当前是on始面板则Refresh一次显示
+loadLicenseHashes().then(() => {
+  restoreLicense();
+  if (!game.started && !state.softReloadPending && !dom.gameOverlay.hidden
+    && dom.gameCard.querySelector('#btnStart')) {
+    startPanel();
+  }
+});
+let resumedFromSoftReload = false;
+// 刚才是“识别stuck → 自动整页重载”的话，把上一局接回来（局面 + Calibrate基线）
+(function resumeAfterSoftReload() {
+  let raw = null, at = 0;
+  try {
+    raw = sessionStorage.getItem('mt-game');
+    at = Number(sessionStorage.getItem('mt-game-at') || 0);
+  } catch { return; }
+  if (!raw) return;
+  if (!at || Date.now() - at > 60000) {
+    try {
+      sessionStorage.removeItem('mt-game');
+      sessionStorage.removeItem('mt-game-at');
+    } catch { /* ignore */ }
+    return;
+  }
+  let snap = null;
+  try { snap = JSON.parse(raw); } catch { /* ignore */ }
+  if (!snap || !Array.isArray(snap.board)) return;
+  // 注意：存档先不删 —— 万一摄像头/WebGL Failed to start，点「Retry」时还能把这一局接回来
+  state.pendingSnap = snap;
+  state.softReloadPending = true;
+  if (snap.calib && snap.calib.shY != null && snap.calib.scale > 0) state.pendingCalib = snap.calib;
+  resumedFromSoftReload = true;
+  setTimeout(() => { if (!state.busy) begin(false); }, 60);
+})();
+if (!resumedFromSoftReload && params.has('auto')) begin(params.has('demo'));
+window.__app = { game, engine, renderer, vision, state, license: { activateCode, isCodeValid, sha256Hex, loadLicenseHashes } };
+// PWA：注册 Service Worker（仅 https / localhost 生效；离线缓存应用外壳，模型和引擎首次用后也进缓存）
+if ('serviceWorker' in navigator) {
+  addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      console.log('[pwa] service worker registered', reg && reg.scope);
+    }).catch((err) => {
+      console.warn('[pwa] service worker registration failed (only works over https): ', err && err.message);
+    });
+  });
+}
+// 音频解锁：移动端/浏览器要求首次用户手势后才能出声（点on始、点按钮都算）
+addEventListener('pointerdown', () => sfx.unlock(), { passive: true });
+// 切到后台暂停背景音乐，回到前台且游戏进行Medium再Resume
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    sfx.music.stop();
+  } else if (state.sound && game.started && !game.over && !game.paused) {
+    sfx.music.start();
+  }
+});
+// 调试钩子：?over=1 直接进入结算页，方便截图检查
+if (params.has('over')) setTimeout(() => game.gameOver(), 900);
+</script>
+</body>
+</html>

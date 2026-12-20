@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>体感俄罗斯方块 · Motion Tetris</title>
-<meta name="description" content="用摄像头 + 姿态识别玩俄罗斯方块：身体左右平移移动（小步一格 / 大步到底）、举手旋转、下蹲硬降。" />
+<title>体感方块 · 用身体玩</title>
+<meta name="description" content="用摄像头 + 姿态识别玩体感方块：身体左右平移移动（小步一格 / 大步到底）、举手旋转、下蹲硬降。" />
 <link rel="manifest" href="./manifest.webmanifest" />
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
 <link rel="apple-touch-icon" href="./icons/icon-180.png" />
@@ -277,8 +277,8 @@
 
 <header class="topbar">
   <div class="brand">
-    <h1>MOTION TETRIS</h1>
-    <small>体感俄罗斯方块</small>
+    <h1>MOTION BLOCKS</h1>
+    <small>体感方块</small>
   </div>
   <div class="spacer"></div>
   <div class="pill" id="visionPill"><i class="dot" id="visionDot"></i><span id="visionText">摄像头未开启</span></div>
@@ -309,7 +309,7 @@
 
     <div class="overlay" id="overlay">
       <div class="card" id="overlayCard">
-        <h2>用身体玩一局俄罗斯方块</h2>
+        <h2>用身体玩一局体感方块</h2>
         <p>身体左右移动 = 方块直接到边；单手平伸 = 方块移 1 格；<br>单手举高 = 旋转；身体下蹲 = 方块快速下落。<br>不需要手柄，打开摄像头即可。</p>
         <div class="row">
           <button class="btn primary" id="btnStart">开启摄像头 · 开始</button>
@@ -725,7 +725,7 @@ class Tetris {
     this.level = 1 + Math.floor(this.lines / 10);
     this.shake = Math.min(1, 0.35 + count * 0.18);
 
-    const label = count === 4 ? 'TETRIS!' : count === 3 ? 'TRIPLE' : count === 2 ? 'DOUBLE' : '';
+    const label = count === 4 ? 'QUAD!' : count === 3 ? 'TRIPLE' : count === 2 ? 'DOUBLE' : '';
     if (label) {
       this.floats.push({ text: label, gx: COLS / 2, gy: ROWS * 0.42, life: 900, color: '#a5f3fc' });
     }
@@ -2040,7 +2040,7 @@ class MotionVision {
     this.recovering = true;
     this.lastRecoverAt = now;
     // VIDEO 模式反复报错时退到 IMAGE 模式（无状态逐帧推理，绕开时间戳/跟踪器问题）
-    if (reason.includes('推理连续报错') && this.recoverCount >= 2 && !this.useImageMode) {
+    if (/推理连续报错|inference/i.test(reason) && this.recoverCount >= 2 && !this.useImageMode) {
       this.useImageMode = true;
       console.warn('[vision] VIDEO 模式反复失败，改用 IMAGE 模式');
     }
@@ -2048,7 +2048,7 @@ class MotionVision {
     console.warn('[vision] 识别中断，尝试重连：', reason, '(' + this.recoverCount + '/3)');
     try {
       this.onStatus('识别中断（' + reason + '），正在重连…');
-      if (reason.includes('卡住') || reason.includes('断开')) {
+      if (/卡住|stuck|断开|disconnect/i.test(reason)) {
         // 只重开摄像头（实测在这里关闭旧模型再新建 WebGL 上下文容易失败，不要重建模型）
         await this.restartCamera();
       } else {
@@ -2056,7 +2056,7 @@ class MotionVision {
         this.landmarker = null;
         await this.buildLandmarker(true);
         // 人明明在画面里却认不到：第二次起连摄像头一起重开（排除流异常）
-        if (reason.includes('检测到人体') && this.recoverCount >= 2) {
+        if (/检测到人体|person/i.test(reason) && this.recoverCount >= 2) {
           await this.restartCamera();
         }
       }
@@ -2744,12 +2744,13 @@ const vision = new MotionVision({
   },
   onStatus: (msg) => {
     state.lastEngineAt = nowMs();
-    const level = msg.includes('失败') || msg.includes('不可达') ? 'err'
-      : msg.includes('就绪') ? 'ok' : 'busy';
+    const level = /失败|不可达|fail|error|denied|not allowed|unreachable/i.test(msg) ? 'err'
+      : /就绪|ready/i.test(msg) ? 'ok' : 'busy';
     setVision(level, msg);
     if (msg.startsWith('初始化识别模型') || msg === '识别就绪'
       || msg.startsWith('识别中断') || msg.startsWith('识别已恢复') || msg.startsWith('识别重连')
-      || msg.startsWith('唤醒') || msg.startsWith('图形上下文')) {
+      || msg.startsWith('唤醒') || msg.startsWith('图形上下文')
+      || /^(Loading recognition|Recognition |Wake|Graphics context)/i.test(msg)) {
       camBeacon('stage', 's=' + encodeURIComponent(msg));
     }
   },
@@ -2859,7 +2860,7 @@ function hideOverlay() {
 }
 
 function startPanel(errorMsg) {
-  const title = errorMsg ? '启动失败' : '用身体玩一局俄罗斯方块';
+  const title = errorMsg ? '启动失败' : '用身体玩一局体感方块';
   const body = errorMsg
     ? `<span style="color:#ffb4c0">${escapeHtml(errorMsg)}</span><br><br>修好后点「重试」；也可以先用演示模式看看效果。`
     : `身体左右移动 = 方块直接到边；单手平伸 = 方块移 1 格；<br>单手举高 = 旋转；身体下蹲 = 方块快速下落。<br>不需要手柄，打开摄像头即可。`;
