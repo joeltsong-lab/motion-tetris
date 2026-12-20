@@ -195,6 +195,13 @@
     display:flex;justify-content:space-between;gap:14px;color:#5f6785;font-size:11px;
     z-index:2;padding:2px 2px 0;
   }
+  /* ---------- 沉浸模式（浏览器不支持网页全屏时的替代） ---------- */
+  body.immersive .footer,
+  body.immersive .legend{display:none !important}
+  body.immersive{gap:8px}
+  body.immersive .side{grid-template-rows:84px auto auto}
+  body.immersive .cam-panel{flex:0 0 84px !important;min-height:84px !important}
+
   @media (max-width:1040px){
     body{overflow:auto;height:auto;min-height:100%}
     .layout{grid-template-columns:1fr;grid-template-rows:minmax(420px,58vh) auto}
@@ -3311,10 +3318,89 @@ if (engine.handMode) {
 }
 $('#btnStart').onclick = () => begin(false);
 $('#btnDemo').onclick = () => begin(true);
-$('#btnFull').onclick = () => {
-  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
-  else document.exitFullscreen?.();
+/* ---------- 全屏 / 沉浸模式 ---------- */
+const isStandalone = () =>
+  (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+  window.navigator.standalone === true;
+function fsNativeElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+function fsRequestNative() {
+  const el = document.documentElement;
+  const fn = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!fn) return Promise.reject(new Error('unsupported'));
+  try {
+    const r = fn.call(el);
+    return (r && typeof r.then === 'function') ? r : Promise.resolve('legacy');
+  } catch (e) { return Promise.reject(e); }
+}
+function fsExitNative() {
+  const fn = document.exitFullscreen || document.webkitExitFullscreen;
+  if (!fn) return;
+  try {
+    const r = fn.call(document);
+    if (r && typeof r.catch === 'function') r.catch(() => {});
+  } catch { /* ignore */ }
+}
+function fsUpdateLabel() {
+  const open = !!fsNativeElement() || document.body.classList.contains('immersive');
+  const btn = $('#btnFull');
+  if (btn) {
+    btn.textContent = open ? '退出全屏' : '全屏';
+    btn.title = open ? '退出全屏' : '全屏';
+  }
+}
+function setImmersive(on) {
+  document.body.classList.toggle('immersive', on);
+  fsUpdateLabel();
+  // 让画布按新的高度重新计算（ResizeObserver 通常也会处理）
+  window.dispatchEvent(new Event('resize'));
+  if (on) {
+    toast('已进入沉浸模式：隐藏图例/页脚并缩小摄像头预览，再点「退出全屏」可还原', 4200);
+  }
+}
+function showFsHelp() {
+  const ua = navigator.userAgent || '';
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const wechat = /MicroMessenger/i.test(ua);
+  const why = ios
+    ? 'iPhone / iPad 的 Safari 不支持普通网页全屏（只允许视频全屏）。点浏览器底部「分享」→「添加到主屏幕」，以后从主屏幕图标打开就没有地址栏，效果接近全屏；也可以先用下面的「沉浸模式」。'
+    : wechat
+      ? '微信内置浏览器不允许网页全屏。请点右上角「…」→「在浏览器打开」，再用系统浏览器打开；也可以先用「沉浸模式」。'
+      : '当前环境没有允许网页全屏（可能是内嵌浏览器或浏览器策略限制）。请用系统浏览器打开，或先用「沉浸模式」。';
+  const wasStarted = game.started;
+  showOverlay(`
+    <h2>全屏不可用</h2>
+    <p style="font-size:13px;line-height:1.75">${why}</p>
+    <div class="row">
+      <button class="btn primary" id="btnFsCompact">进入沉浸模式</button>
+      <button class="btn ghost" id="btnFsTipClose">知道了</button>
+    </div>`);
+  const close = () => { if (wasStarted) hideOverlay(); else startPanel(); };
+  $('#btnFsCompact', dom.gameCard).onclick = () => { setImmersive(true); close(); };
+  $('#btnFsTipClose', dom.gameCard).onclick = close;
+}
+$('#btnFull').onclick = async () => {
+  if (fsNativeElement()) { fsExitNative(); return; }
+  if (document.body.classList.contains('immersive')) { setImmersive(false); return; }
+  if (isStandalone()) {
+    toast('当前已是从主屏幕打开的全屏模式，无需再切换', 2800);
+    return;
+  }
+  try {
+    const r = await fsRequestNative();
+    if (r !== 'legacy') return; // 现代浏览器：Promise resolve 即全屏成功
+    await new Promise((res) => setTimeout(res, 150));
+    if (fsNativeElement()) return;
+  } catch { /* 原生全屏不可用，例如 iPhone Safari / 微信内置浏览器 */ }
+  showFsHelp();
 };
+document.addEventListener('fullscreenchange', fsUpdateLabel);
+document.addEventListener('webkitfullscreenchange', fsUpdateLabel);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('immersive')) setImmersive(false);
+});
+fsUpdateLabel();
 
 function showLog() {
   const age = (t) => (t ? Math.round(nowMs() - t) + 'ms' : '-');
