@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WebGL 自检 · Motion Tetris</title>
+<style>
+  body{margin:0;background:#0b0e18;color:#e8ecff;font:15px/1.8 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding:32px}
+  h1{font-size:20px;margin:0 0 14px}
+  .card{background:#111528;border:1px solid rgba(120,150,255,.16);border-radius:12px;padding:16px 18px;margin-bottom:12px}
+  .ok{color:#7ef0a2}.bad{color:#ff8a9b}.muted{color:#8b93b5;font-size:13px}
+  code{background:#1b2140;padding:2px 6px;border-radius:5px;font-size:13px}
+  table{border-collapse:collapse;font-size:14px}
+  td{padding:4px 14px 4px 0;vertical-align:top}
+  td:first-child{color:#8b93b5;white-space:nowrap}
+</style>
+</head>
+<body>
+<h1>WebGL 自检</h1>
+<div class="card" id="verdict">检测中…</div>
+<div class="card"><table id="detail"></table></div>
+<p class="muted">把这个页面的结果截图/文字发我，就能确定是浏览器环境问题还是页面问题。</p>
+<script>
+const out = document.getElementById('verdict');
+const table = document.getElementById('detail');
+
+function probe(kind) {
+  const c = document.createElement('canvas');
+  c.width = 64; c.height = 64;
+  let gl = null;
+  try { gl = c.getContext(kind, { failIfMajorPerformanceCaveat: false }); } catch (e) { return { ok: false, err: e.message }; }
+  if (!gl) return { ok: false, err: 'getContext 返回 null' };
+  let renderer = '', vendor = '';
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    if (ext) {
+      renderer = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '';
+      vendor = gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) || '';
+    }
+    renderer = renderer || gl.getParameter(gl.RENDERER) || '';
+    vendor = vendor || gl.getParameter(gl.VENDOR) || '';
+  } catch (e) { renderer = '(读取失败 ' + e.message + ')'; }
+  const version = gl.getParameter(gl.VERSION) || '';
+  const lost = gl.isContextLost ? gl.isContextLost() : false;
+  return { ok: true, renderer, vendor, version, lost, gl };
+}
+
+const r1 = probe('webgl2');
+const r2 = probe('webgl');
+const rows = [
+  ['WebGL2', r1.ok ? '<span class="ok">可用</span> · ' + r1.version + (r1.lost ? ' <span class="bad">(context lost)</span>' : '') : '<span class="bad">不可用</span> · ' + r1.err],
+  ['WebGL1', r2.ok ? '<span class="ok">可用</span> · ' + r2.version + (r2.lost ? ' <span class="bad">(context lost)</span>' : '') : '<span class="bad">不可用</span> · ' + r2.err],
+  ['渲染器', (r1.renderer || r2.renderer || '-') ],
+  ['厂商', (r1.vendor || r2.vendor || '-') ],
+  ['硬件加速', /swiftshader|software|llvmpipe/i.test(r1.renderer || r2.renderer || '') ? '<span class="bad">软件渲染（SwiftShader）</span>' : '<span class="ok">看起来是硬件</span>'],
+];
+table.innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+
+const ok = r1.ok || r2.ok;
+out.innerHTML = ok
+  ? '<span class="ok" style="font-size:18px">✅ WebGL 可用</span><br><span class="muted">如果游戏页还报 WebGL 错误，多半是页面同时开了太多标签页（上下文被占满），把这个页面之外的同类标签页关掉再试。</span>'
+  : '<span class="bad" style="font-size:18px">❌ WebGL 不可用</span><br><span class="muted">说明浏览器当前完全建不出 WebGL 上下文，MediaPipe 无法运行。请：<br>1) 彻底退出浏览器（任务管理器结束所有 msedge.exe），重开；<br>2) 设置 → 系统和性能 → 打开「使用图形加速」；<br>3) 打开 <code>edge://gpu</code> 看 WebGL 是否 Hardware accelerated；<br>4) 换 Chrome 试同一个地址。</span>';
+
+// 释放探测用的上下文，避免占用配额
+[r1.gl, r2.gl].forEach((gl) => { try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {} });
+</script>
+</body>
+</html>
