@@ -2537,24 +2537,40 @@ const sfx = (() => {
     } catch { /* audio optional */ }
   };
 
-  /* ---------- 背景音乐：Korobeiniki（Game Boy 版俄罗斯方块主题曲） ----------
-   * 方波单声道，和当年的掌机一样；时值单位 = 十六分音符（4 = 四分音符）。 */
+  /* ---------- 背景音乐：原创芯片风格主题（C 大调，方波主旋律 + 三角波低音） ----------
+   * 完全原创的旋律，不使用任何现成曲目；时值单位 = 十六分音符（4 = 四分音符）。 */
   const NOTE = {
+    C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.0, A3: 220.0, B3: 246.94,
     C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.0, A4: 440.0, B4: 493.88,
     C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.0, B5: 987.77,
   };
   const MELODY = [
-    ['E5', 4], ['B4', 2], ['C5', 2], ['D5', 4], ['C5', 2], ['B4', 2],
-    ['A4', 4], ['A4', 2], ['C5', 2], ['E5', 4], ['D5', 2], ['C5', 2],
-    ['B4', 6], ['C5', 2], ['D5', 4], ['E5', 4],
-    ['C5', 4], ['A4', 4], ['A4', 4], ['R', 4],
-    ['D5', 6], ['F5', 2], ['A5', 4], ['G5', 2], ['F5', 2],
-    ['E5', 6], ['C5', 2], ['E5', 4], ['D5', 2], ['C5', 2],
-    ['B4', 4], ['B4', 2], ['C5', 2], ['D5', 4], ['E5', 4],
-    ['C5', 4], ['A4', 4], ['A4', 4], ['R', 4],
+    // A 段（8 小节）
+    ['G4', 2], ['G4', 2], ['E4', 4], ['G4', 2], ['A4', 2], ['B4', 2], ['C5', 2],
+    ['D5', 4], ['C5', 2], ['B4', 2], ['A4', 4], ['G4', 2], ['E4', 2],
+    ['E4', 2], ['G4', 2], ['C5', 4], ['B4', 2], ['A4', 2], ['G4', 4],
+    ['A4', 4], ['G4', 4], ['E4', 4], ['D4', 4],
+    ['G4', 2], ['A4', 2], ['B4', 4], ['C5', 2], ['B4', 2], ['A4', 2], ['G4', 2],
+    ['E4', 4], ['G4', 2], ['A4', 2], ['B4', 4], ['G4', 4],
+    ['A4', 2], ['B4', 2], ['C5', 2], ['D5', 2], ['E5', 4], ['D5', 2], ['C5', 2],
+    ['B4', 4], ['G4', 4], ['C4', 4], ['R', 4],
+    // B 段（8 小节）
+    ['C5', 2], ['E5', 2], ['G5', 4], ['E5', 2], ['C5', 2], ['D5', 2], ['E5', 2],
+    ['F5', 4], ['E5', 2], ['D5', 2], ['C5', 4], ['B4', 2], ['A4', 2],
+    ['G4', 2], ['B4', 2], ['D5', 4], ['C5', 2], ['B4', 2], ['A4', 4],
+    ['G4', 4], ['F4', 4], ['E4', 4], ['D4', 4],
+    ['E4', 2], ['F4', 2], ['G4', 4], ['A4', 2], ['B4', 2], ['C5', 4],
+    ['D5', 2], ['E5', 2], ['D5', 4], ['C5', 2], ['B4', 2], ['A4', 4],
+    ['B4', 2], ['C5', 2], ['D5', 2], ['E5', 2], ['G5', 4], ['E5', 2], ['D5', 2],
+    ['C5', 4], ['G4', 4], ['C4', 4], ['R', 4],
+  ];
+  // 每小节一个低音（16 个单位 = 4 拍），与 MELODY 的小节对齐
+  const BASS = [
+    ['C3', 16], ['G3', 16], ['A3', 16], ['F3', 16], ['C3', 16], ['G3', 16], ['A3', 16], ['C3', 16],
+    ['F3', 16], ['C3', 16], ['G3', 16], ['C3', 16], ['F3', 16], ['C3', 16], ['G3', 16], ['C3', 16],
   ];
   const UNIT = 0.105; // 约 143 BPM
-  let musicOn = false, musicTimer = 0, nextAt = 0, noteIdx = 0, musicMaster = null;
+  let musicOn = false, musicTimer = 0, nextAt = 0, noteIdx = 0, nextBassAt = 0, bassIdx = 0, musicMaster = null;
   const master = (ac) => {
     if (!musicMaster) {
       musicMaster = ac.createGain();
@@ -2563,30 +2579,42 @@ const sfx = (() => {
     }
     return musicMaster;
   };
+  const noteAt = (n, t, dur, type, peak, sustain, out) => {
+    const ac = ensure();
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(NOTE[n], t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+    g.gain.setValueAtTime(sustain, t + Math.max(0.02, dur * 0.7));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur * 0.96);
+    osc.connect(g).connect(out);
+    osc.start(t);
+    osc.stop(t + dur);
+  };
   const musicTick = () => {
     if (!musicOn || !state.sound) return;
     try {
       const ac = ensure();
       const out = master(ac);
+      // 主旋律（方波）
       if (nextAt < ac.currentTime) nextAt = ac.currentTime + 0.06;
       while (nextAt < ac.currentTime + 0.9) {
         const [n, len] = MELODY[noteIdx];
         const dur = len * UNIT;
-        if (n !== 'R' && NOTE[n]) {
-          const osc = ac.createOscillator();
-          const g = ac.createGain();
-          osc.type = 'square';
-          osc.frequency.setValueAtTime(NOTE[n], nextAt);
-          g.gain.setValueAtTime(0.0001, nextAt);
-          g.gain.exponentialRampToValueAtTime(0.05, nextAt + 0.012);
-          g.gain.setValueAtTime(0.045, nextAt + Math.max(0.02, dur * 0.7));
-          g.gain.exponentialRampToValueAtTime(0.0001, nextAt + dur * 0.96);
-          osc.connect(g).connect(out);
-          osc.start(nextAt);
-          osc.stop(nextAt + dur);
-        }
+        if (n !== 'R' && NOTE[n]) noteAt(n, nextAt, dur, 'square', 0.05, 0.045, out);
         nextAt += dur;
         noteIdx = (noteIdx + 1) % MELODY.length;
+      }
+      // 低音（三角波）
+      if (nextBassAt < ac.currentTime) nextBassAt = ac.currentTime + 0.06;
+      while (nextBassAt < ac.currentTime + 0.9) {
+        const [n, len] = BASS[bassIdx];
+        const dur = len * UNIT;
+        if (n !== 'R' && NOTE[n]) noteAt(n, nextBassAt, dur, 'triangle', 0.045, 0.03, out);
+        nextBassAt += dur;
+        bassIdx = (bassIdx + 1) % BASS.length;
       }
     } catch { /* audio optional */ }
   };
@@ -2599,7 +2627,7 @@ const sfx = (() => {
       musicTimer = setInterval(musicTick, 200);
     },
     stop() { musicOn = false; clearInterval(musicTimer); musicTimer = 0; },
-    reset() { noteIdx = 0; nextAt = 0; },
+    reset() { noteIdx = 0; nextAt = 0; bassIdx = 0; nextBassAt = 0; },
     get on() { return musicOn; },
   };
 
@@ -2624,7 +2652,7 @@ const sfx = (() => {
         : [880, 1175];
       const step = n >= 4 ? 0.085 : 0.075;
       seq.forEach((f, i) => blip(f, 0.13, 'square', 0.09, null, i * step));
-      if (n >= 4) blip(1568, 0.4, 'square', 0.075, null, seq.length * step + 0.06); // Tetris 收尾
+      if (n >= 4) blip(1568, 0.4, 'square', 0.075, null, seq.length * step + 0.06); // 4 行连消收尾
     },
     // 每 10 行（等级 +1）：独立的上扬提示音
     levelUp: () => {
