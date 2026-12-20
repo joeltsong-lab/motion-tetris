@@ -209,10 +209,12 @@
       gap:8px;overflow:hidden;-webkit-tap-highlight-color:transparent;
       grid-template-columns:minmax(0,1fr);
     }
-    .brand{display:none}
+    .brand{display:flex;align-items:baseline;gap:6px;min-width:0}
+    .brand h1{font-size:14px;letter-spacing:0;white-space:nowrap}
+    .brand small{display:none}
     #visionPill{display:none}
     .topbar{min-height:34px;gap:6px;min-width:0}
-    .topbar .btn{padding:7px 10px;font-size:12px;touch-action:manipulation}
+    .topbar .btn{padding:7px 8px;font-size:11px;touch-action:manipulation;white-space:nowrap}
     .layout{display:flex;flex-direction:column;gap:8px;height:100%;width:100%;min-width:0;max-width:100%}
     .side{display:contents}
     .cam-panel{order:0;flex:0 0 25vh;min-height:132px;border-radius:14px;min-width:0}
@@ -244,6 +246,11 @@
     .g-flash{top:38px;font-size:22px}
   }
   /* ---------- 手机横屏：LeftRight两栏（棋盘 + 摄像头/按钮） ---------- */
+  @media (max-width:380px){
+    .brand h1{font-size:13px}
+    .topbar .btn{padding:6px 7px;font-size:11px}
+  }
+
   @media (max-width:1024px) and (orientation:landscape) and (max-height:560px){
     html,body{height:100%}
     body{padding:calc(5px + env(safe-area-inset-top)) 10px calc(5px + env(safe-area-inset-bottom));gap:5px;overflow:hidden}
@@ -278,7 +285,7 @@
 <header class="topbar">
   <div class="brand">
     <h1>MOTION BLOCKS</h1>
-    <small>Motion Blocks</small>
+    <small>POSE-CONTROLLED</small>
   </div>
   <div class="spacer"></div>
   <div class="pill" id="visionPill"><i class="dot" id="visionDot"></i><span id="visionText">Camera off</span></div>

@@ -1,6 +1,6 @@
 /* Motion Tetris service worker — 离线缓存应用外壳。
  * 需要 https（或 localhost）才生效；局域网自签名证书下浏览器不会注册 SW。 */
-const VERSION = 'motion-tetris-v3';
+const VERSION = 'motion-tetris-v4';
 // 首次安装就缓存的小文件（应用外壳）。模型 (5.8MB) 和 MediaPipe wasm (19MB)
 // 不在这里预缓存：用户第一次真正开始游戏时才会下载，随后被运行时缓存进离线包。
 const SHELL = [
