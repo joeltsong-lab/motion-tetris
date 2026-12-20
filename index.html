@@ -2344,9 +2344,156 @@ const state = {
   pendingSnap: null,
   pendingCalib: null,
   softRestarting: false,
+  licensed: false,
+  trialUsed: 0,
 };
 
 const renderer = new Renderer(dom.canvas, dom.next);
+
+/* =========================================================================
+ * 授权（激活码）：试玩 3 局；输入有效激活码后解锁无限畅玩
+ * - 激活码在本地校验：codes.json 里是激活码的 SHA-256 哈希（不含明文）
+ * - 适合小规模售卖；要“一码一机 / 防转发”需要后端验证
+ * ========================================================================= */
+const BUY_URL = ''; // ← 你的购买链接（爱发电 / 面包多 / 微店 / 淘宝 / 微信小店商品页），留空则隐藏「购买」按钮
+const TRIAL_GAMES = 3; // 未激活可免费试玩的局数
+const LICENSE_STORE = 'mt-license';
+const TRIAL_STORE = 'mt-trial-used';
+let licenseHashes = null;
+
+function normCode(s) {
+  return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+// 纯 JS SHA-256（不依赖 crypto.subtle，局域网 http 也能用）
+function sha256Hex(input) {
+  const K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const bytes = [];
+  const s = unescape(encodeURIComponent(input));
+  for (let i = 0; i < s.length; i++) bytes.push(s.charCodeAt(i));
+  const bitLen = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  bytes.push(0, 0, 0, 0, (bitLen >>> 24) & 255, (bitLen >>> 16) & 255, (bitLen >>> 8) & 255, bitLen & 255);
+  const rotr = (x, n) => ((x >>> n) | (x << (32 - n))) >>> 0;
+  for (let off = 0; off < bytes.length; off += 64) {
+    const w = new Array(64);
+    for (let i = 0; i < 16; i++) {
+      w[i] = ((bytes[off + i * 4] << 24) | (bytes[off + i * 4 + 1] << 16) | (bytes[off + i * 4 + 2] << 8) | bytes[off + i * 4 + 3]) >>> 0;
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = (rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3)) >>> 0;
+      const s1 = (rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10)) >>> 0;
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+    for (let i = 0; i < 64; i++) {
+      const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+      const ch = ((e & f) ^ (~e & g)) >>> 0;
+      const t1 = (h + S1 + ch + K[i] + w[i]) >>> 0;
+      const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+  }
+  return H.map((x) => x.toString(16).padStart(8, '0')).join('');
+}
+async function loadLicenseHashes() {
+  if (Array.isArray(licenseHashes)) return licenseHashes;
+  try {
+    const res = await fetch('./codes.json', { cache: 'no-store' });
+    if (res.ok) licenseHashes = await res.json();
+  } catch { /* ignore */ }
+  if (!Array.isArray(licenseHashes)) licenseHashes = [];
+  return licenseHashes;
+}
+function isCodeValid(code) {
+  if (!Array.isArray(licenseHashes)) return false;
+  return licenseHashes.includes(sha256Hex('MT:' + normCode(code)));
+}
+function trialLeft() {
+  return state.licensed ? Infinity : Math.max(0, TRIAL_GAMES - state.trialUsed);
+}
+function restoreLicense() {
+  try {
+    const saved = localStorage.getItem(LICENSE_STORE);
+    if (saved && isCodeValid(saved)) state.licensed = true;
+  } catch { /* ignore */ }
+  try {
+    state.trialUsed = Number(localStorage.getItem(TRIAL_STORE) || 0) || 0;
+  } catch { state.trialUsed = 0; }
+  if (state.licensed) state.trialUsed = 0;
+}
+async function activateCode(code) {
+  await loadLicenseHashes();
+  if (!isCodeValid(code)) return false;
+  state.licensed = true;
+  state.trialUsed = 0;
+  try {
+    localStorage.setItem(LICENSE_STORE, normCode(code));
+    localStorage.removeItem(TRIAL_STORE);
+  } catch { /* ignore */ }
+  return true;
+}
+function showActivate() {
+  showOverlay(`
+    <h2>输入激活码</h2>
+    <p>购买后会收到一个 <code>MT-XXXX-XXXX-XXXX</code> 格式的激活码，输入后解锁无限畅玩。</p>
+    <p><input id="actInput" inputmode="text" autocomplete="off" spellcheck="false" placeholder="MT-XXXX-XXXX-XXXX"
+      style="width:min(320px,78vw);padding:11px 13px;border-radius:10px;border:1px solid var(--line);background:rgba(5,7,16,.8);color:var(--txt);font:600 16px ui-monospace,Consolas,monospace;text-align:center;letter-spacing:2px;text-transform:uppercase"></p>
+    <div class="row">
+      <button class="btn primary" id="btnActOk">激活</button>
+      ${BUY_URL ? '<button class="btn" id="btnActBuy">去购买</button>' : ''}
+      <button class="btn ghost" id="btnActClose">关闭</button>
+    </div>
+    <p id="actMsg" style="min-height:20px;color:#ffb4c0;margin:8px 0 0;font-size:13px"></p>`);
+  const input = $('#actInput', dom.gameCard);
+  const msg = $('#actMsg', dom.gameCard);
+  const doAct = async () => {
+    msg.textContent = '';
+    const ok = await activateCode(input.value);
+    if (ok) {
+      toast('激活成功：无限畅玩已解锁', 3200);
+      startPanel();
+    } else {
+      msg.textContent = '激活码无效，请检查是否输错（注意字母 O/I 与数字 0/1）。';
+      try { input.select(); } catch { /* ignore */ }
+    }
+  };
+  $('#btnActOk', dom.gameCard).onclick = doAct;
+  input.onkeydown = (e) => { if (e.key === 'Enter') doAct(); };
+  const bBuy = $('#btnActBuy', dom.gameCard);
+  if (bBuy) bBuy.onclick = () => window.open(BUY_URL, '_blank');
+  $('#btnActClose', dom.gameCard).onclick = () => { if (game.started) hideOverlay(); else startPanel(); };
+  setTimeout(() => { try { input.focus(); } catch { /* ignore */ } }, 60);
+}
+function paywallPanel(headline, sub) {
+  showOverlay(`
+    <h2>${headline}</h2>
+    <p>${sub}</p>
+    <div class="row">
+      <button class="btn primary" id="btnActivate">输入激活码</button>
+      ${BUY_URL ? '<button class="btn" id="btnBuy">购买激活码</button>' : ''}
+      <button class="btn ghost" id="btnBackStart">返回开始页</button>
+    </div>`);
+  $('#btnActivate', dom.gameCard).onclick = showActivate;
+  const bb = $('#btnBuy', dom.gameCard);
+  if (bb) bb.onclick = () => window.open(BUY_URL, '_blank');
+  $('#btnBackStart', dom.gameCard).onclick = () => { game.started = false; startPanel(); };
+}
 
 let toastTimer = 0;
 function toast(msg, ms = 2600) {
@@ -2716,25 +2863,54 @@ function startPanel(errorMsg) {
   const body = errorMsg
     ? `<span style="color:#ffb4c0">${escapeHtml(errorMsg)}</span><br><br>修好后点「重试」；也可以先用演示模式看看效果。`
     : `身体左右移动 = 方块直接到边；单手平伸 = 方块移 1 格；<br>单手举高 = 旋转；身体下蹲 = 方块快速下落。<br>不需要手柄，打开摄像头即可。`;
+  const blocked = !errorMsg && !state.licensed && state.trialUsed >= TRIAL_GAMES;
+  const left = trialLeft();
+  const licenseNote = errorMsg ? ''
+    : state.licensed
+      ? '<p style="color:#7ef0a2;font-size:12px;margin:0 0 12px">✓ 已激活 · 无限畅玩</p>'
+      : `<p style="font-size:12px;color:var(--muted);margin:0 0 12px">试玩版：还可免费玩 ${left} 局</p>`;
   showOverlay(`
     <h2>${title}</h2>
     <p>${body}</p>
+    ${licenseNote}
     <div class="row">
-      <button class="btn primary" id="btnStart">${errorMsg ? '重试' : '开启摄像头 · 开始'}</button>
+      ${blocked
+        ? '<button class="btn primary" id="btnActivate">输入激活码</button>'
+        : `<button class="btn primary" id="btnStart">${errorMsg ? '重试' : '开启摄像头 · 开始'}</button>`}
       ${errorMsg ? '<button class="btn" id="btnReloadPage">重新载入页面</button>' : ''}
+      ${(!errorMsg && !blocked && !state.licensed) ? '<button class="btn" id="btnActivate">已购买？输入激活码</button>' : ''}
+      ${(!errorMsg && !state.licensed && BUY_URL) ? '<button class="btn" id="btnBuy">购买激活码</button>' : ''}
       <button class="btn ghost" id="btnDemo">无摄像头演示</button>
     </div>`);
-  $('#btnStart', dom.gameCard).onclick = () => begin(false);
-  $('#btnReloadPage', dom.gameCard).onclick = () => location.reload();
+  const bStart = $('#btnStart', dom.gameCard);
+  if (bStart) bStart.onclick = () => begin(false);
+  const bReload = $('#btnReloadPage', dom.gameCard);
+  if (bReload) bReload.onclick = () => location.reload();
+  const bAct = $('#btnActivate', dom.gameCard);
+  if (bAct) bAct.onclick = showActivate;
+  const bBuy = $('#btnBuy', dom.gameCard);
+  if (bBuy) bBuy.onclick = () => window.open(BUY_URL, '_blank');
   $('#btnDemo', dom.gameCard).onclick = () => begin(true);
 }
 
 function onGameOver() {
   const acc = game.stats.moves + game.stats.rotations + game.stats.drops;
+  if (!state.licensed && !state.demo) {
+    state.trialUsed += 1;
+    try { localStorage.setItem(TRIAL_STORE, String(state.trialUsed)); } catch { /* ignore */ }
+  }
+  const left = trialLeft();
+  if (!state.licensed && !state.demo && left <= 0) {
+    paywallPanel('试玩结束',
+      `本局得分 <b style="color:#a5f3fc">${game.score}</b> · 消除 ${game.lines} 行 · 等级 ${game.level}<br>
+       免费体验的 ${TRIAL_GAMES} 局已经用完，输入激活码解锁无限畅玩。`);
+    return;
+  }
   showOverlay(`
     <h2>GAME OVER</h2>
     <p>得分 <b style="color:#a5f3fc">${game.score}</b> · 消除 ${game.lines} 行 · 等级 ${game.level}<br>
        体感操作 ${acc} 次 · 用时 ${(game.stats.time / 1000).toFixed(0)} 秒</p>
+    ${state.licensed ? '' : `<p style="font-size:12px;color:var(--muted)">试玩版：还可玩 ${left} 局</p>`}
     <div class="row">
       <button class="btn primary" id="btnAgain">再来一局</button>
       <button class="btn ghost" id="btnBack">返回开始页</button>
@@ -2768,6 +2944,10 @@ const CAM_EMPTY_DEMO = `
 
 async function begin(demo) {
   if (state.busy) return;
+  if (!demo && !state.licensed && state.trialUsed >= TRIAL_GAMES) {
+    paywallPanel('试玩结束', `免费体验的 ${TRIAL_GAMES} 局已经用完，输入激活码解锁无限畅玩。`);
+    return;
+  }
   state.busy = true;
   sfx.ui();
   state.demo = demo;
@@ -3153,6 +3333,14 @@ function showHelp() {
 /* ---------- 启动 ---------- */
 setVision('', '摄像头未开启');
 engine.reset(true);
+// 授权状态：读取 codes.json 的哈希表，恢复已激活 / 剩余试玩局数；如当前是开始面板则刷新一次显示
+loadLicenseHashes().then(() => {
+  restoreLicense();
+  if (!game.started && !state.softReloadPending && !dom.gameOverlay.hidden
+    && dom.gameCard.querySelector('#btnStart')) {
+    startPanel();
+  }
+});
 let resumedFromSoftReload = false;
 // 刚才是“识别卡住 → 自动整页重载”的话，把上一局接回来（局面 + 校准基线）
 (function resumeAfterSoftReload() {
@@ -3180,7 +3368,7 @@ let resumedFromSoftReload = false;
   setTimeout(() => { if (!state.busy) begin(false); }, 60);
 })();
 if (!resumedFromSoftReload && params.has('auto')) begin(params.has('demo'));
-window.__app = { game, engine, renderer, vision, state };
+window.__app = { game, engine, renderer, vision, state, license: { activateCode, isCodeValid, sha256Hex, loadLicenseHashes } };
 // PWA：注册 Service Worker（仅 https / localhost 生效；离线缓存应用外壳，模型和引擎首次用后也进缓存）
 if ('serviceWorker' in navigator) {
   addEventListener('load', () => {
